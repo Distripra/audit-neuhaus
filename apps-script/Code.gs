@@ -337,6 +337,7 @@ function sales_(req) {
 /* ---------- demandes de facturation ----------
    Onglet « Demandes facturation » (créé au premier envoi). Les magasins envoient avec leur PIN ; le suivi se fait avec le code ADMIN. */
 const INV_TAB = "Demandes facturation";
+const INVOICE_TO = "info@distripra.com";   // adresse qui reçoit chaque demande de facture, avec la photo du ticket
 const INV_HEAD = ["ID", "Reçue le", "Date du ticket", "Magasin", "Code", "Vendeur", "Client", "Société", "N° TVA", "E-mail", "Contact", "Tél.", "Rue + n°", "Code postal", "Ville", "Payé", "Langue", "N° ticket", "Montant TTC (€)", "Remarque", "Statut", "N° facture", "Note interne", "UID"];
 const INV_STATUS = ["Reçue", "Vérifiée", "Facturée", "Envoyée au client", "Annulée"];
 function invSheet_() {
@@ -368,7 +369,7 @@ function invoiceRequest_(req) {
       t(r.street), t(r.zip, 12), t(r.city, 80), r.paid ? "Oui" : "Non", r.lang === "NL" ? "NL" : "FR", t(r.ticket, 40), isFinite(amount) && t(r.amount) ? amount : "", t(r.note, 1000), INV_STATUS[0], "", "", r.uid];
     sh.appendRow(row);
     // mail de notification avec la photo du ticket (la photo n'est pas stockée ailleurs)
-    const to = s.cc || s.email;
+    const to = INVOICE_TO;
     if (to) {
       const esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
       const lines = INV_HEAD.slice(2, 20).map((h, i) => row[i + 2] === "" ? "" : `<tr><td style="padding:3px 12px 3px 0;color:#666">${esc(h)}</td><td style="padding:3px 0"><b>${esc(row[i + 2])}</b></td></tr>`).join("");

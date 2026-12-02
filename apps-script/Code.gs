@@ -124,6 +124,9 @@ function doPost(e) {
       case "submit":    return json_(submit_(req));
       case "dashboard": return json_(dashboard_(req));
       case "sales":     return json_(sales_(req));
+      case "invoiceRequest": return json_(invoiceRequest_(req));
+      case "invoiceList":    return json_(invoiceList_(req));
+      case "invoiceStatus":  return json_(invoiceStatus_(req));
       default:          return json_({ ok: false, error: "Action inconnue." });
     }
   } catch (err) {
@@ -149,12 +152,13 @@ function checkPin_(pin, adminOnly) {
   const cache = CacheService.getScriptCache();
   const fails = Number(cache.get("pinFails") || 0);
   if (fails >= MAX_FAILS) throw new Error("Trop d'essais. Réessaie dans 10 minutes. · Te veel pogingen, probeer over 10 minuten opnieuw.");
-  pin = String(pin || "").trim();
-  const s = pin ? stores_().find(x => x.pin && x.pin === pin) : null;
+  const norm = v => String(v || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");   // sans majuscules ni accents
+  pin = norm(pin);
+  const s = pin ? stores_().find(x => x.pin && norm(x.pin) === pin) : null;
   if (!s || (adminOnly && s.code !== "ADMIN")) {
     cache.put("pinFails", String(fails + 1), 600);
     Utilities.sleep(700);
-    throw new Error("Code PIN incorrect. · Verkeerde pincode.");
+    throw new Error("Mot de passe incorrect. · Verkeerd wachtwoord.");
   }
   return s;
 }
@@ -328,4 +332,78 @@ function sales_(req) {
     return { code: t[0], name: t[1], rows };
   });
   return { ok: true, updated: Utilities.formatDate(new Date(), "Europe/Brussels", "yyyy-MM-dd HH:mm"), stores };
+}
+
+/* ---------- demandes de facturation ----------
+   Onglet « Demandes facturation » (créé au premier envoi). Les magasins envoient avec leur PIN ; le suivi se fait avec le code ADMIN. */
+const INV_TAB = "Demandes facturation";
+const INV_HEAD = ["ID", "Reçue le", "Date du ticket", "Magasin", "Code", "Vendeur", "Client", "Société", "N° TVA", "E-mail", "Contact", "Tél.", "Rue + n°", "Code postal", "Ville", "Payé", "Langue", "N° ticket", "Montant TTC (€)", "Remarque", "Statut", "N° facture", "Note interne", "UID"];
+const INV_STATUS = ["Reçue", "Vérifiée", "Facturée", "Envoyée au client", "Annulée"];
+function invSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(INV_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(INV_TAB);
+    sh.getRange(1, 1, 1, INV_HEAD.length).setValues([INV_HEAD]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function invoiceRequest_(req) {
+  const s = checkPin_(req.pin, false);
+  if (s.code === "ADMIN") throw new Error("Utilise le code du magasin pour envoyer une demande.");
+  const r = req.request || {};
+  const t = (v, n) => String(v == null ? "" : v).trim().slice(0, n || 200);
+  if (!r.uid) throw new Error("Demande incomplète.");
+  if (!t(r.company)) throw new Error("Le nom de la société est obligatoire. · Firmanaam is verplicht.");
+  if (!t(r.vat) && !t(r.email)) throw new Error("Indique au moins le n° de TVA ou l'e-mail du client.");
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = invSheet_(), last = sh.getLastRow();
+    if (last > 1 && sh.getRange(2, INV_HEAD.length, last - 1, 1).getValues().some(x => x[0] === r.uid)) return { ok: true, duplicate: true };
+    const now = new Date();
+    const id = "F-" + s.code + "-" + Utilities.formatDate(now, "Europe/Brussels", "yyMMdd-HHmmss");
+    const amount = Number(String(r.amount == null ? "" : r.amount).replace(/\s/g, "").replace(",", "."));
+    const row = [id, now, t(r.date, 10), s.name, s.code, t(r.seller, 80), r.existing ? "Existant" : "Nouveau", t(r.company), t(r.vat, 30), t(r.email), t(r.contact), t(r.phone, 40),
+      t(r.street), t(r.zip, 12), t(r.city, 80), r.paid ? "Oui" : "Non", r.lang === "NL" ? "NL" : "FR", t(r.ticket, 40), isFinite(amount) && t(r.amount) ? amount : "", t(r.note, 1000), INV_STATUS[0], "", "", r.uid];
+    sh.appendRow(row);
+    // mail de notification avec la photo du ticket (la photo n'est pas stockée ailleurs)
+    const to = s.cc || s.email;
+    if (to) {
+      const esc = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const lines = INV_HEAD.slice(2, 20).map((h, i) => row[i + 2] === "" ? "" : `<tr><td style="padding:3px 12px 3px 0;color:#666">${esc(h)}</td><td style="padding:3px 0"><b>${esc(row[i + 2])}</b></td></tr>`).join("");
+      const opts = { to, subject: "Demande de facture – " + s.name + " – " + t(r.company) + (row[18] !== "" ? " – " + row[18] + " €" : ""), name: "Facturation – Distripra",
+        htmlBody: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#2a1d17"><p>Nouvelle demande de facture <b>${id}</b>.</p><table style="border-collapse:collapse;font-size:13px">${lines}</table><p style="color:#888;font-size:12px">Suivi : ${APP_URL}facturation.html</p></div>` };
+      if (r.photo && String(r.photo).length < 6000000) {
+        try { opts.attachments = [Utilities.newBlob(Utilities.base64Decode(String(r.photo)), "image/jpeg", id + "-ticket.jpg")]; } catch (e) {}
+      }
+      MailApp.sendEmail(opts);
+    }
+    return { ok: true, id };
+  } finally { lock.releaseLock(); }
+}
+function invoiceList_(req) {
+  checkPin_(req.pin, true);
+  const sh = invSheet_(), last = sh.getLastRow(), items = [];
+  if (last > 1) sh.getRange(2, 1, last - 1, INV_HEAD.length).getValues().forEach(r => {
+    if (!r[0]) return;
+    items.push({ id: String(r[0]), received: r[1] instanceof Date ? Utilities.formatDate(r[1], "Europe/Brussels", "yyyy-MM-dd HH:mm") : String(r[1]), date: String(r[2] instanceof Date ? Utilities.formatDate(r[2], "Europe/Brussels", "yyyy-MM-dd") : r[2]),
+      store: String(r[3]), seller: String(r[5]), client: String(r[6]), company: String(r[7]), vat: String(r[8]), email: String(r[9]), contact: String(r[10]), phone: String(r[11]),
+      street: String(r[12]), zip: String(r[13]), city: String(r[14]), paid: String(r[15]), lang: String(r[16]), ticket: String(r[17]), amount: r[18], note: String(r[19]),
+      status: String(r[20]), invoiceNo: String(r[21]), internal: String(r[22]) });
+  });
+  return { ok: true, statuses: INV_STATUS, items };
+}
+function invoiceStatus_(req) {
+  checkPin_(req.pin, true);
+  if (INV_STATUS.indexOf(req.status) < 0) throw new Error("Statut inconnu.");
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = invSheet_(), last = sh.getLastRow();
+    const ids = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(x => String(x[0])) : [];
+    const i = ids.indexOf(String(req.id));
+    if (i < 0) throw new Error("Demande introuvable.");
+    sh.getRange(i + 2, 21, 1, 3).setValues([[req.status, String(req.invoiceNo || "").slice(0, 40), String(req.internal || "").slice(0, 500)]]);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
 }

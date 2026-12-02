@@ -7,6 +7,8 @@ App web d'audit interne hebdomadaire pour les boutiques Neuhaus de Distripra.
 
 - **Ventes** : https://distripra.github.io/audit-neuhaus/ventes.html – CA, objectif, écarts, tickets, ticket moyen et évolutions par magasin, lus dans le fichier « Projection CA » (code ADMIN).
 
+- **Demande de facture** (magasins) : https://distripra.github.io/audit-neuhaus/facture.html – remplace le formulaire papier ; suivi par statut sur https://distripra.github.io/audit-neuhaus/facturation.html (mot de passe administrateur).
+
 À chaque audit envoyé : une ligne dans l'onglet *Audits* et 45 lignes dans *Détail* du Google Sheet, puis un mail récap au magasin avec Nicolas en copie.
 
 Barème : Conforme 2 pts, Partiel 1 pt, Non conforme 0 pt, N/A exclu. Statut : ✓ Bien ≥ 90 %, ⚠ Moyen 70–89 %, ✗ Critique < 70 %.

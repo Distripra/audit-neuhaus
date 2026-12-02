@@ -27,8 +27,8 @@ function loginView(msg) {
   $("#app").innerHTML = `
   <div class="stack" style="max-width:420px">
     <p class="eyebrow">Accès réservé</p>
-    <h1>Code administrateur</h1>
-    <input id="pin" class="pin" inputmode="numeric" maxlength="8" placeholder="••••••">
+    <h1>Mot de passe administrateur</h1>
+    <input id="pin" class="pin" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" placeholder="mot de passe">
     <button class="btn-primary btn-wide" id="go">Ouvrir le tableau de bord</button>
     <div id="flash" class="note err" ${msg ? "" : "hidden"}>${esc(msg || "")}</div>
   </div>`;
@@ -108,7 +108,7 @@ function render() {
           <td class="n">${a.ca !== "" && a.caObj ? Math.round(Number(a.ca) / Number(a.caObj) * 100) + "%" : "—"}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>
-    <p><a href="ventes.html">Ventes des magasins</a> · <button class="link" id="logout">Se déconnecter</button></p>
+    <p><a href="ventes.html">Ventes des magasins</a> · <a href="facturation.html">Demandes de facture</a> · <button class="link" id="logout">Se déconnecter</button></p>
   </div>`;
   $("#nw").onchange = e => { nWeeks = +e.target.value; render(); };
   document.querySelectorAll("[data-store]").forEach(b => b.onclick = () => showAudit(latestFor(b.dataset.store)));

@@ -148,8 +148,8 @@ function loginView(msg) {
   $("#app").innerHTML = `
   <div class="stack" style="max-width:420px">
     <p class="eyebrow">Accès réservé</p>
-    <h1>Code administrateur</h1>
-    <input id="pin" class="pin" inputmode="numeric" maxlength="8" placeholder="••••••">
+    <h1>Mot de passe administrateur</h1>
+    <input id="pin" class="pin" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" placeholder="mot de passe">
     <button class="btn-primary btn-wide" id="go">Voir les ventes</button>
     <div id="flash" class="note err" ${msg ? "" : "hidden"}>${esc(msg || "")}</div>
   </div>`;
@@ -236,7 +236,7 @@ function render() {
         <tbody>${daily.map(x => `<tr><td>${frDay(x.d)}</td><td class="n"><b>${x.a.days ? eur(x.a.real) : "—"}</b></td><td class="n">${eur(x.a.obj)}</td><td class="n">${x.a.days ? gapPill(x.a.gap) : '<span class="cell na">—</span>'}</td><td class="n">${x.a.days ? delta(x.a.vsRef) : "—"}</td><td class="n">${x.a.tk ? int(x.a.tk) : "—"}</td><td class="n">${x.a.atv == null ? "—" : nf1.format(x.a.atv) + " €"}</td><td class="n">${pc(x.a.namedP)}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>
-    <p class="muted" style="font-size:.85rem">Source : fichier « Projection CA 2026-2027 », alimenté chaque matin depuis Power BI (CA hors TVA). ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
+    <p class="muted" style="font-size:.85rem">Source : fichier « Projection CA 2026-2027 », alimenté chaque matin depuis Power BI (CA hors TVA). ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <a href="facturation.html">Demandes de facture</a> · <button class="link" id="logout">Se déconnecter</button></p>
   </div>`;
 
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });

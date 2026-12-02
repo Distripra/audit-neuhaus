@@ -95,10 +95,10 @@ function vLogin(app) {
   <div class="stack">
     <div class="stack" style="gap:6px">
       <p class="eyebrow">Audit interne hebdomadaire · Wekelijkse interne audit</p>
-      <h1>Code du magasin</h1>
-      <p class="muted">Entre le code PIN de ta boutique. · Geef de pincode van je winkel in.</p>
+      <h1>Mot de passe du magasin</h1>
+      <p class="muted">Entre le mot de passe de ta boutique. · Geef het wachtwoord van je winkel in.</p>
     </div>
-    <input id="pin" class="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="••••••">
+    <input id="pin" class="pin" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" placeholder="mot de passe">
     <button class="btn-primary btn-wide" id="go">Continuer · Doorgaan</button>
     <div id="flash" class="note" hidden></div>
   </div>`;
@@ -142,6 +142,7 @@ function vHome(app) {
     </div>
     <p class="muted" id="weekInfo"></p>
     <button class="btn-primary btn-wide" id="start">${draft ? (nl ? "Nieuwe audit starten" : "Commencer un nouvel audit") : (nl ? "Audit starten" : "Commencer l'audit")}</button>
+    <a class="card" href="facture.html" style="text-decoration:none;color:inherit"><b>${nl ? "Factuur aanvraag" : "Demande de facture"}</b><br><span class="muted">${nl ? "Een klant vraagt een factuur: vul het hier in." : "Un client demande une facture : remplis-la ici."}</span></a>
     <button class="link" id="logout" style="align-self:flex-start">${nl ? "Andere winkel / afmelden" : "Changer de magasin / se déconnecter"}</button>
     <div id="flash" class="note" hidden></div>
   </div>`;
@@ -321,7 +322,7 @@ function vSummary(app) {
       S.sent = true; save(); render();
     } catch (e) {
       flash(e.message, "err"); btn.disabled = false; btn.textContent = nl ? "Opnieuw proberen" : "Réessayer l'envoi";
-      if (/PIN|code/i.test(e.message)) { SES = null; store.del(SESSION_KEY); }
+      if (/mot de passe|wachtwoord/i.test(e.message)) { SES = null; store.del(SESSION_KEY); }
     }
   };
 }

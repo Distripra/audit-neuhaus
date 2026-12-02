@@ -108,7 +108,7 @@ function render() {
           <td class="n">${a.ca !== "" && a.caObj ? Math.round(Number(a.ca) / Number(a.caObj) * 100) + "%" : "—"}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>
-    <button class="link" id="logout" style="align-self:flex-start">Se déconnecter</button>
+    <p><a href="ventes.html">Ventes des magasins</a> · <button class="link" id="logout">Se déconnecter</button></p>
   </div>`;
   $("#nw").onchange = e => { nWeeks = +e.target.value; render(); };
   document.querySelectorAll("[data-store]").forEach(b => b.onclick = () => showAudit(latestFor(b.dataset.store)));

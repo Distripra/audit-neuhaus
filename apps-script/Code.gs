@@ -108,6 +108,8 @@ function isoWeek(d) {
    ===================================================================== */
 
 const APP_URL = "https://distripra.github.io/audit-neuhaus/";
+const PROJECTION_ID = "1Ds_Q_5kyCkfYRQg1dRTLMl8FY2EvC_n0yF9SLQFcO1c";   // Google Sheet « Projection CA 2026-2027 v2 »
+const SALES_TABS = [["ELSENE", "Université"], ["BASCULE", "Bascule"], ["STOCKEL", "Stockel"], ["MECHELEN", "Mechelen"], ["WEMMEL", "Wemmel"], ["BRASSCHAAT", "Brasschaat"]];
 const MAX_FAILS = 15;            // essais de PIN erronés tolérés par tranche de 10 min
 
 function doGet() {
@@ -121,6 +123,7 @@ function doPost(e) {
       case "login":     return json_(login_(req));
       case "submit":    return json_(submit_(req));
       case "dashboard": return json_(dashboard_(req));
+      case "sales":     return json_(sales_(req));
       default:          return json_({ ok: false, error: "Action inconnue." });
     }
   } catch (err) {
@@ -298,4 +301,31 @@ function dashboard_(req) {
     categories: CATS.map(c => c.fr),
     audits, issues
   };
+}
+
+/* ---------- chiffres de vente (code ADMIN) : lit le fichier de projection ----------
+   Onglets magasins, à partir de la ligne 5 : A date | C CA réf. N-1 | D objectif | E réalisé |
+   L heures prestées | M coût payroll | N nb tickets | P % tickets nommés | Q % 1er nommé */
+function sales_(req) {
+  checkPin_(req.pin, true);
+  const ss = SpreadsheetApp.openById(PROJECTION_ID);
+  const num = v => (typeof v === "number" && isFinite(v)) ? Math.round(v * 100) / 100 : null;
+  const pct = v => {
+    if (typeof v === "number" && isFinite(v)) return Math.round(v <= 1 ? v * 100 : v);
+    const m = String(v || "").match(/[\d.,]+/); return m ? Math.round(parseFloat(m[0].replace(",", "."))) : null;
+  };
+  const stores = SALES_TABS.map(t => {
+    const sh = ss.getSheetByName(t[0]);
+    const rows = [];
+    if (sh) {
+      const n = Math.max(sh.getLastRow() - 4, 0);
+      if (n) sh.getRange(5, 1, n, 17).getValues().forEach(r => {
+        if (!(r[0] instanceof Date)) return;
+        rows.push([Utilities.formatDate(r[0], "Europe/Brussels", "yyyy-MM-dd"), num(r[2]), num(r[3]), r[4] === "" ? null : num(r[4]),
+          num(r[11]), num(r[12]), r[13] === "" ? null : num(r[13]), r[15] === "" ? null : pct(r[15]), r[16] === "" ? null : pct(r[16])]);
+      });
+    }
+    return { code: t[0], name: t[1], rows };
+  });
+  return { ok: true, updated: Utilities.formatDate(new Date(), "Europe/Brussels", "yyyy-MM-dd HH:mm"), stores };
 }

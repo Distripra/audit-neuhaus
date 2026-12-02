@@ -37,7 +37,8 @@ Les adresses mail des magasins (colonnes Email et Copie) se modifient au même e
 | Qui | Adresse | Code |
 |---|---|---|
 | Managers de boutique | https://distripra.github.io/audit-neuhaus/ | PIN du magasin |
-| Nicolas (tableau de bord) | https://distripra.github.io/audit-neuhaus/dashboard.html | PIN ADMIN |
+| Nicolas (tableau de bord des audits) | https://distripra.github.io/audit-neuhaus/dashboard.html | PIN ADMIN |
+| Nicolas (ventes des magasins) | https://distripra.github.io/audit-neuhaus/ventes.html | PIN ADMIN |
 
 Sur téléphone : ouvrir le lien, puis « Ajouter à l'écran d'accueil » (Safari : bouton Partager ; Chrome : menu ⋮) pour l'avoir comme une app.
 

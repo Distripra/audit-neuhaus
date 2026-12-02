@@ -105,3 +105,26 @@ a{color:var(--cocoa)}
 .tbl td.n,.tbl th.n{text-align:right;font-variant-numeric:tabular-nums}
 .cell{display:inline-block;min-width:48px;text-align:center;border-radius:8px;padding:3px 6px;font-weight:700;font-variant-numeric:tabular-nums}
 .cell.ok{background:var(--ok-soft);color:var(--ok)}.cell.warn{background:var(--warn-soft);color:var(--warn)}.cell.bad{background:var(--bad-soft);color:var(--bad)}.cell.na{color:var(--na)}
+
+/* ---------- app Ventes (ventes.html) ---------- */
+.viz{--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--grid:#ece5e0;--axis:#7a6a62}
+@media (prefers-color-scheme: dark){.viz{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--grid:#3a2c25;--axis:#b3a39a}}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{padding:7px 12px;font-size:.88rem;border-radius:999px}
+.seg button[aria-pressed="true"]{background:var(--cocoa);color:var(--cocoa-ink);border-color:var(--cocoa)}
+.kpi .delta{font-size:.85rem;font-weight:700}
+.up{color:var(--ok)}.down{color:var(--bad)}.flat{color:var(--muted)}
+.charts2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.chart{position:relative;width:100%}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{font-family:var(--f-body);font-size:11px;fill:var(--axis)}
+.legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:.85rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.legend i.tick{width:14px;height:3px;border-radius:0;background:var(--fg)}
+.tip{position:fixed;z-index:20;pointer-events:none;background:var(--choc);color:var(--choc-ink);border-radius:10px;padding:8px 10px;font-size:.82rem;line-height:1.35;max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.tip b{color:#fff}.tip i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
+.tbl tr.sel td{background:var(--gold-soft)}
+.tbl tr.total td{font-weight:700;border-top:2px solid var(--line)}
+.tbl tbody tr[data-store]{cursor:pointer}

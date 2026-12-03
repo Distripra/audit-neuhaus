@@ -17,7 +17,8 @@ const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)",
 const PERIODS = [["j", "Dernier jour"], ["7", "7 jours"], ["m", "Mois en cours"], ["pm", "Mois précédent"], ["ytd", "Depuis le 1er sept."]];
 
 let DATA = null, STORES = [], lastDay = null, firstDay = null, updated = "";
-let scope = "ALL", period = "m";
+let scope = "ALL", period = "m", view = "obj";
+const HIST = ["ELSENE", "BASCULE", "STOCKEL", "MECHELEN"];   // magasins avec un vrai réalisé 2025
 
 /* ---------- données ---------- */
 function prepare(res) {
@@ -167,7 +168,16 @@ async function load(pin) {
   } catch (e) { try { sessionStorage.removeItem(PIN_KEY); } catch (x) {} loginView(e.message); }
 }
 
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button></div>`;
+function bindCommon() {
+  document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; if (view === "hist" && scope !== "ALL" && !HIST.includes(scope)) scope = "ALL"; render(); });
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { scope = b.dataset.s; render(); });
+  document.querySelectorAll("[data-store]").forEach(r => r.onclick = () => { scope = scope === r.dataset.store ? "ALL" : r.dataset.store; render(); });
+  $("#logout").onclick = () => { try { sessionStorage.removeItem(PIN_KEY); } catch (e) {} DATA = null; loginView(); };
+}
 function render() {
+  if (view === "hist") return renderHist();
   const [from, to] = range(), sel = inScope(), A = agg(sel, from, to);
   const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
   const perName = PERIODS.find(p => p[0] === period)[1];
@@ -187,6 +197,7 @@ function render() {
   $("#app").innerHTML = `
   <div class="stack">
     <div class="filters">
+      ${viewSeg()}
       <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
       <div class="seg" role="group" aria-label="Magasin"><button data-s="ALL" aria-pressed="${scope === "ALL"}">Groupe</button>${STORES.map(s => `<button data-s="${s.code}" aria-pressed="${scope === s.code}">${esc(s.name)}</button>`).join("")}</div>
     </div>
@@ -195,7 +206,6 @@ function render() {
     <div class="kpis">
       <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="delta">${delta(vsPrev(A.real, P.real))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
       <div class="card kpi"><span class="eyebrow">Écart vs objectif</span><b>${A.gap == null ? "—" : (A.gap >= 0 ? "+" : "−") + nf1.format(Math.abs(A.gap)) + " %"}</b><span class="delta">${delta(A.obj ? A.real - A.obj : null, "€").replace(/(\d),\d /, "$1 ")} <span class="muted" style="font-weight:400">objectif ${eur(A.obj)}</span></span></div>
-      <div class="card kpi"><span class="eyebrow">vs référence N-1</span><b>${A.vsRef == null ? "—" : (A.vsRef >= 0 ? "+" : "−") + nf1.format(Math.abs(A.vsRef)) + " %"}</b><span class="muted" style="font-size:.85rem">réf. ${eur(A.ref)}</span></div>
       <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b><span class="delta">${delta(vsPrev(A.tk, P.tk))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
       <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b><span class="delta">${delta(vsPrev(A.atv, P.atv))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
       <div class="card kpi"><span class="eyebrow">Tickets nommés</span><b>${pc(A.namedP)}</b><span class="muted" style="font-size:.85rem">dont 1er nommé ${pc(A.firstP)}</span></div>
@@ -204,9 +214,9 @@ function render() {
     <div class="card stack">
       <h3>Magasins : ${esc(perName.toLowerCase())}</h3>
       <div class="tbl"><table>
-        <thead><tr><th>Magasin</th><th class="n">CA réalisé</th><th class="n">Objectif</th><th class="n">Écart</th><th class="n">vs N-1</th><th class="n">Tickets</th><th class="n">Ticket moyen</th><th class="n">Nommés</th><th class="n">1er nommé</th><th class="n">Payroll / CA</th></tr></thead>
-        <tbody>${rows.map(r => `<tr data-store="${r.s.code}" class="${scope === r.s.code ? "sel" : ""}"><td><span class="legend"><span><i style="background:${r.s.color}"></i>${esc(r.s.name)}</span></span></td><td class="n"><b>${eur(r.a.real)}</b></td><td class="n">${eur(r.a.obj)}</td><td class="n">${gapPill(r.a.gap)}</td><td class="n">${delta(r.a.vsRef)}</td><td class="n">${int(r.a.tk)}</td><td class="n">${r.a.atv == null ? "—" : nf1.format(r.a.atv) + " €"}</td><td class="n">${pc(r.a.namedP)}</td><td class="n">${pc(r.a.firstP)}</td><td class="n">${r.a.payP == null ? "—" : nf1.format(r.a.payP) + " %"}</td></tr>`).join("")}
-        <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.obj)}</td><td class="n">${gapPill(T.gap)}</td><td class="n">${delta(T.vsRef)}</td><td class="n">${int(T.tk)}</td><td class="n">${T.atv == null ? "—" : nf1.format(T.atv) + " €"}</td><td class="n">${pc(T.namedP)}</td><td class="n">${pc(T.firstP)}</td><td class="n">${T.payP == null ? "—" : nf1.format(T.payP) + " %"}</td></tr></tbody>
+        <thead><tr><th>Magasin</th><th class="n">CA réalisé</th><th class="n">Objectif</th><th class="n">Écart</th><th class="n">Tickets</th><th class="n">Ticket moyen</th><th class="n">Nommés</th><th class="n">1er nommé</th><th class="n">Payroll / CA</th></tr></thead>
+        <tbody>${rows.map(r => `<tr data-store="${r.s.code}" class="${scope === r.s.code ? "sel" : ""}"><td><span class="legend"><span><i style="background:${r.s.color}"></i>${esc(r.s.name)}</span></span></td><td class="n"><b>${eur(r.a.real)}</b></td><td class="n">${eur(r.a.obj)}</td><td class="n">${gapPill(r.a.gap)}</td><td class="n">${int(r.a.tk)}</td><td class="n">${r.a.atv == null ? "—" : nf1.format(r.a.atv) + " €"}</td><td class="n">${pc(r.a.namedP)}</td><td class="n">${pc(r.a.firstP)}</td><td class="n">${r.a.payP == null ? "—" : nf1.format(r.a.payP) + " %"}</td></tr>`).join("")}
+        <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.obj)}</td><td class="n">${gapPill(T.gap)}</td><td class="n">${int(T.tk)}</td><td class="n">${T.atv == null ? "—" : nf1.format(T.atv) + " €"}</td><td class="n">${pc(T.namedP)}</td><td class="n">${pc(T.firstP)}</td><td class="n">${T.payP == null ? "—" : nf1.format(T.payP) + " %"}</td></tr></tbody>
       </table></div>
       <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Écart : ✓ objectif atteint, ⚠ jusqu'à −10 %, ✗ au-delà. L'objectif d'un magasin compte à partir de son premier jour de vente.</p>
     </div>
@@ -232,17 +242,14 @@ function render() {
     <div class="card stack">
       <h3>Détail par jour : ${esc(scopeName)}</h3>
       <div class="tbl"><table>
-        <thead><tr><th>Jour</th><th class="n">CA réalisé</th><th class="n">Objectif</th><th class="n">Écart</th><th class="n">vs N-1</th><th class="n">Tickets</th><th class="n">Ticket moyen</th><th class="n">Nommés</th></tr></thead>
-        <tbody>${daily.map(x => `<tr><td>${frDay(x.d)}</td><td class="n"><b>${x.a.days ? eur(x.a.real) : "—"}</b></td><td class="n">${eur(x.a.obj)}</td><td class="n">${x.a.days ? gapPill(x.a.gap) : '<span class="cell na">—</span>'}</td><td class="n">${x.a.days ? delta(x.a.vsRef) : "—"}</td><td class="n">${x.a.tk ? int(x.a.tk) : "—"}</td><td class="n">${x.a.atv == null ? "—" : nf1.format(x.a.atv) + " €"}</td><td class="n">${pc(x.a.namedP)}</td></tr>`).join("")}</tbody>
+        <thead><tr><th>Jour</th><th class="n">CA réalisé</th><th class="n">Objectif</th><th class="n">Écart</th><th class="n">Tickets</th><th class="n">Ticket moyen</th><th class="n">Nommés</th></tr></thead>
+        <tbody>${daily.map(x => `<tr><td>${frDay(x.d)}</td><td class="n"><b>${x.a.days ? eur(x.a.real) : "—"}</b></td><td class="n">${eur(x.a.obj)}</td><td class="n">${x.a.days ? gapPill(x.a.gap) : '<span class="cell na">—</span>'}</td><td class="n">${x.a.tk ? int(x.a.tk) : "—"}</td><td class="n">${x.a.atv == null ? "—" : nf1.format(x.a.atv) + " €"}</td><td class="n">${pc(x.a.namedP)}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>
     <p class="muted" style="font-size:.85rem">Source : fichier « Projection CA 2026-2027 », alimenté chaque matin depuis Power BI (CA hors TVA). ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <a href="facturation.html">Demandes de facture</a> · <button class="link" id="logout">Se déconnecter</button></p>
   </div>`;
 
-  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
-  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { scope = b.dataset.s; render(); });
-  document.querySelectorAll("[data-store]").forEach(r => r.onclick = () => { scope = scope === r.dataset.store ? "ALL" : r.dataset.store; render(); });
-  $("#logout").onclick = () => { try { sessionStorage.removeItem(PIN_KEY); } catch (e) {} DATA = null; loginView(); };
+  bindCommon();
 
   const k = v => v >= 1000 ? new Intl.NumberFormat("fr-BE", { maximumFractionDigits: 1 }).format(v / 1000) + " k" : nf0.format(v);
   barChart($("#c1"), B, b => b.a.days ? b.a.real : 0, b => b.a.obj, k,
@@ -253,6 +260,93 @@ function render() {
   lineChart($("#c3"), WK, [{ name: "Ticket moyen", color: col, vals: WK.map(b => b.a.atv) }], v => nf0.format(v) + " €",
     i => `<b>${esc(WK[i].title)}</b><br>Ticket moyen : <b>${WK[i].a.atv == null ? "—" : nf1.format(WK[i].a.atv) + " €"}</b>`);
   barChart($("#c4"), WK, b => b.a.tk, null, k, i => `<b>${esc(WK[i].title)}</b><br>Tickets : <b>${int(WK[i].a.tk)}</b>`, col);
+}
+
+/* ---------- onglet « 2026 vs 2025 » : 4 magasins historiques, réalisé contre réalisé ----------
+   Le 2025 est la colonne « CA réf. N-1 » du fichier : le réalisé du même magasin, même jour de semaine, 52 semaines plus tôt (HTVA).
+   On ne compare que les jours où un réalisé 2026 non nul est saisi (même règle que l'onglet Synthèse du fichier). */
+function aggH(stores, from, to) {
+  const a = { r26: 0, r25: 0, days: 0 };
+  stores.forEach(s => { for (let d = from; d <= to && d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (!x || !x.real) continue; a.r26 += x.real; a.r25 += x.ref || 0; a.days++; } });
+  a.diff = a.r26 - a.r25; a.pct = a.r25 ? a.diff / a.r25 * 100 : null;
+  return a;
+}
+const signed = v => v == null || isNaN(v) ? "—" : (v >= 0 ? "+" : "−") + nf1.format(Math.abs(v)) + " %";
+const signedEur = v => v == null || isNaN(v) ? "—" : (v >= 0 ? "+" : "−") + nf0.format(Math.abs(v)) + " €";
+const evoPill = v => { if (v == null || isNaN(v)) return '<span class="cell na">—</span>'; const k = v >= 0 ? "ok" : v >= -5 ? "warn" : "bad"; return `<span class="cell ${k}">${signed(v)}</span>`; };
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+function renderHist() {
+  const H = STORES.filter(s => HIST.includes(s.code));
+  const sel = scope === "ALL" ? H : H.filter(s => s.code === scope);
+  const [from, to] = range(), A = aggH(sel, from, to);
+  const scopeName = scope === "ALL" ? "4 magasins historiques" : sel[0].name;
+  const perName = PERIODS.find(p => p[0] === period)[1];
+  $("#hdr").textContent = "Données au " + frDay(lastDay);
+  const rows = H.map(s => ({ s, a: aggH([s], from, to) })), T = aggH(H, from, to);
+  // mois depuis le début du fichier
+  const months = []; for (let m = firstDay.slice(0, 7); m <= lastDay.slice(0, 7);) { months.push(m); const [y, mm] = m.split("-").map(Number); m = mm === 12 ? (y + 1) + "-01" : y + "-" + String(mm + 1).padStart(2, "0"); }
+  const mEnd = m => { const [y, mm] = m.split("-").map(Number); return iso(new Date(Date.UTC(y, mm, 0))); };
+  const mRows = months.map(m => ({ m, label: MONTHS[+m.slice(5) - 1] + " " + m.slice(0, 4), part: mEnd(m) > lastDay, per: H.map(s => aggH([s], m + "-01", mEnd(m))), tot: aggH(sel, m + "-01", mEnd(m)), all: aggH(H, m + "-01", mEnd(m)) }));
+  // semaines complètes depuis le début
+  const WK = []; for (let w = monday(firstDay); w <= lastDay; w = addDays(w, 7)) { if (addDays(w, 5) > lastDay) break; WK.push({ label: "S" + weekNo(w), title: "Semaine " + weekNo(w) + " (du " + frDay(w) + ")", a: aggH(sel, w < firstDay ? firstDay : w, addDays(w, 6)) }); }
+  // cumul jour par jour depuis le 1er sept.
+  const CU = []; let c26 = 0, c25 = 0; for (let d = firstDay; d <= lastDay; d = addDays(d, 1)) { const a = aggH(sel, d, d); if (!a.days) continue; c26 += a.r26; c25 += a.r25; CU.push({ label: String(D0(d).getUTCDate()), title: frDay(d), c26, c25 }); }
+  const col = scope === "ALL" ? "var(--s1)" : sel[0].color;
+
+  $("#app").innerHTML = `
+  <div class="stack">
+    <div class="filters">
+      ${viewSeg()}
+      <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Magasin"><button data-s="ALL" aria-pressed="${scope === "ALL"}">4 magasins</button>${H.map(s => `<button data-s="${s.code}" aria-pressed="${scope === s.code}">${esc(s.name)}</button>`).join("")}</div>
+    </div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">Réalisé 2026 vs réalisé 2025 · ${esc(perName)} · du ${frDay(from)} au ${frDay(to)}</p><h2>${esc(scopeName)}</h2></div>
+
+    <div class="kpis">
+      <div class="card kpi"><span class="eyebrow">Réalisé 2026 (HTVA)</span><b>${eur(A.r26)}</b><span class="muted" style="font-size:.85rem">${int(A.days)} jour(s)-magasin comparés</span></div>
+      <div class="card kpi"><span class="eyebrow">Réalisé 2025, mêmes jours</span><b>${eur(A.r25)}</b><span class="muted" style="font-size:.85rem">même jour de semaine, 52 sem. plus tôt</span></div>
+      <div class="card kpi"><span class="eyebrow">Évolution</span><b>${signed(A.pct)}</b><span class="muted" style="font-size:.85rem">${signedEur(A.diff)} vs 2025</span></div>
+    </div>
+
+    <div class="card stack">
+      <h3>Par magasin : ${esc(perName.toLowerCase())}</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Magasin</th><th class="n">Réalisé 2026</th><th class="n">Réalisé 2025</th><th class="n">Écart (€)</th><th class="n">Évolution</th></tr></thead>
+        <tbody>${rows.map(r => `<tr data-store="${r.s.code}" class="${scope === r.s.code ? "sel" : ""}"><td><span class="legend"><span><i style="background:${r.s.color}"></i>${esc(r.s.name)}</span></span></td><td class="n"><b>${eur(r.a.r26)}</b></td><td class="n">${eur(r.a.r25)}</td><td class="n">${signedEur(r.a.diff)}</td><td class="n">${evoPill(r.a.pct)}</td></tr>`).join("")}
+        <tr class="total"><td>4 magasins</td><td class="n">${eur(T.r26)}</td><td class="n">${eur(T.r25)}</td><td class="n">${signedEur(T.diff)}</td><td class="n">${evoPill(T.pct)}</td></tr></tbody>
+      </table></div>
+      <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Évolution : ✓ en croissance, orange jusqu'à −5 %, rouge au-delà.</p>
+    </div>
+
+    <div class="card stack">
+      <h3>Historique mois par mois (évolution 2026 vs 2025)</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Mois</th>${H.map(s => `<th class="n">${esc(s.name)}</th>`).join("")}<th class="n">4 magasins</th><th class="n">Réalisé 2026</th><th class="n">Réalisé 2025</th></tr></thead>
+        <tbody>${mRows.map(x => `<tr><td>${esc(x.label)}${x.part ? ' <span class="muted">(en cours)</span>' : ""}</td>${x.per.map(a => `<td class="n">${evoPill(a.pct)}</td>`).join("")}<td class="n"><b>${signed(x.all.pct)}</b></td><td class="n">${eur(x.all.r26)}</td><td class="n">${eur(x.all.r25)}</td></tr>`).join("")}
+        <tr class="total"><td>Depuis le 1er sept.</td>${H.map(s => `<td class="n">${signed(aggH([s], firstDay, lastDay).pct)}</td>`).join("")}<td class="n">${signed(aggH(H, firstDay, lastDay).pct)}</td><td class="n">${eur(aggH(H, firstDay, lastDay).r26)}</td><td class="n">${eur(aggH(H, firstDay, lastDay).r25)}</td></tr></tbody>
+      </table></div>
+    </div>
+
+    <div class="card stack">
+      <div class="row" style="justify-content:space-between"><h3>CA par semaine : 2026 contre 2025</h3>
+        <div class="legend"><span><i style="background:${col}"></i>Réalisé 2026</span><span><i class="tick"></i>Réalisé 2025</span></div></div>
+      <div class="chart" id="h1"></div>
+      <p class="muted" style="font-size:.85rem">Semaines complètes uniquement.</p>
+    </div>
+
+    <div class="card stack">
+      <div class="row" style="justify-content:space-between"><h3>Cumul depuis le 1er septembre</h3>
+        <div class="legend"><span><i style="background:${col}"></i>2026</span><span><i style="background:var(--axis)"></i>2025</span></div></div>
+      <div class="chart" id="h2"></div>
+    </div>
+    <p class="muted" style="font-size:.85rem">Périmètre : Université, Bascule, Stockel et Mechelen, les seuls magasins avec un vrai réalisé 2025. Le 2025 vient de la colonne « CA réf. N-1 » du fichier de projection (même jour de semaine, 52 semaines plus tôt, HTVA) ; seuls les jours avec un réalisé 2026 sont comparés. Wemmel et Brasschaat sont suivis dans l'onglet Objectifs. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
+  </div>`;
+  bindCommon();
+  const k = v => v >= 1000 ? new Intl.NumberFormat("fr-BE", { maximumFractionDigits: 1 }).format(v / 1000) + " k" : nf0.format(v);
+  barChart($("#h1"), WK, b => b.a.r26, b => b.a.r25, k,
+    i => `<b>${esc(WK[i].title)}</b><br>2026 : <b>${eur(WK[i].a.r26)}</b><br>2025 : ${eur(WK[i].a.r25)}<br>Évolution : <b>${signed(WK[i].a.pct)}</b>`, col);
+  lineChart($("#h2"), CU, [{ name: "2025", color: "var(--axis)", vals: CU.map(c => c.c25) }, { name: "2026", color: col, vals: CU.map(c => c.c26) }], k,
+    i => `<b>${esc(CU[i].title)}</b><br>Cumul 2026 : <b>${eur(CU[i].c26)}</b><br>Cumul 2025 : ${eur(CU[i].c25)}<br>Évolution : <b>${signed(CU[i].c25 ? (CU[i].c26 - CU[i].c25) / CU[i].c25 * 100 : null)}</b>`);
 }
 
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (DATA && lastDay) render(); }, 200); });

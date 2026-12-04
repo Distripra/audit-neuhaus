@@ -18,6 +18,7 @@ const PERIODS = [["j", "Dernier jour"], ["7", "7 jours"], ["m", "Mois en cours"]
 
 let DATA = null, STORES = [], lastDay = null, firstDay = null, updated = "";
 let scope = "ALL", period = "m", view = "obj";
+let AUD = null;   // audits (chargés à la première ouverture de l'onglet Analyses)
 const HIST = ["ELSENE", "BASCULE", "STOCKEL", "MECHELEN"];   // magasins avec un vrai réalisé 2025
 
 /* ---------- données ---------- */
@@ -168,7 +169,7 @@ async function load(pin) {
   } catch (e) { try { sessionStorage.removeItem(PIN_KEY); } catch (x) {} loginView(e.message); }
 }
 
-const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button></div>`;
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button></div>`;
 function bindCommon() {
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; if (view === "hist" && scope !== "ALL" && !HIST.includes(scope)) scope = "ALL"; render(); });
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
@@ -178,6 +179,7 @@ function bindCommon() {
 }
 function render() {
   if (view === "hist") return renderHist();
+  if (view === "ana") return renderAna();
   const [from, to] = range(), sel = inScope(), A = agg(sel, from, to);
   const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
   const perName = PERIODS.find(p => p[0] === period)[1];
@@ -194,6 +196,7 @@ function render() {
   const WK = fullWeeks(sel);
   const perStore = STORES.map(s => ({ name: s.name, color: s.color, vals: fullWeeks([s]).map(b => b.a.days ? b.a.real : null) }));
   const daily = []; for (let d = to; d >= from && daily.length < 31; d = addDays(d, -1)) daily.push({ d, a: agg(sel, d, d) });
+  const AL = alerts(sel), LD = landingAll(sel), monthName = D0(lastDay).toLocaleDateString("fr-BE", { month: "long", timeZone: "UTC" });
 
   $("#app").innerHTML = `
   <div class="stack">
@@ -204,12 +207,24 @@ function render() {
     </div>
     <div class="stack" style="gap:4px"><p class="eyebrow">${esc(perName)} · du ${frDay(from)} au ${frDay(to)}</p><h2>${esc(scopeName)}</h2></div>
 
+    <div class="stack" style="gap:8px">
+      <p class="eyebrow">À retenir aujourd'hui</p>
+      <div class="alerts">${AL.length ? AL.map(alertCard).join("") : `<div class="alert ok" style="cursor:default"><span class="ic">✓</span><span><b>Rien à signaler</b><small>Aucun magasin ne décroche sur les derniers jours.</small></span></div>`}</div>
+    </div>
+
     <div class="kpis">
       <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="delta">${delta(N1.pct)} <span class="muted" style="font-weight:400">${n1Label}</span></span></div>
       <div class="card kpi"><span class="eyebrow">Écart vs objectif</span><b>${A.gap == null ? "—" : (A.gap >= 0 ? "+" : "−") + nf1.format(Math.abs(A.gap)) + " %"}</b><span class="delta">${delta(A.obj ? A.real - A.obj : null, "€").replace(/(\d),\d /, "$1 ")} <span class="muted" style="font-weight:400">objectif ${eur(A.obj)}</span></span></div>
       <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b>${n1Line(T1.tkPct)}</div>
       <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b>${n1Line(T1.atvPct)}</div>
       <div class="card kpi"><span class="eyebrow">Tickets nommés</span><b>${pc(A.namedP)}</b><span class="muted" style="font-size:.85rem">dont 1er nommé ${pc(A.firstP)}</span></div>
+    </div>
+
+    <div class="card stack">
+      <div class="row" style="justify-content:space-between"><h3>Atterrissage de ${esc(monthName)}</h3>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Réalisé</span><span><i style="background:var(--s1);opacity:.35"></i>Projection</span><span><i class="tick" style="width:3px;height:14px"></i>Objectif du mois</span></div></div>
+      <p class="hint">Où chaque magasin va finir le mois s'il garde son rythme actuel par rapport à l'objectif, et ce qu'il doit vendre par jour ouvert pour l'atteindre.</p>
+      <div>${LD.L.map(landingRow).join("")}${LD.L.length > 1 ? landingRow(LD.T) : ""}</div>
     </div>
 
     <div class="card stack">
@@ -361,3 +376,210 @@ function renderHist() {
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (DATA && lastDay) render(); }, 200); });
 let saved = null; try { saved = sessionStorage.getItem(PIN_KEY); } catch (e) {}
 if (saved) load(saved); else loginView();
+
+/* ====================== analyses complémentaires ====================== */
+const openDay = x => x && x.real > 0;
+const monthEnd = d => { const [y, m] = d.split("-").map(Number); return iso(new Date(Date.UTC(y, m, 0))); };
+const WD = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"], WDL = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const wdIdx = d => (D0(d).getUTCDay() + 6) % 7;
+const eachDay = (s, from, to, fn) => { for (let d = from; d <= to; d = addDays(d, 1)) { const x = s.days.get(d); if (x) fn(x, d); } };
+const dot = s => `<span class="legend"><span><i style="background:${s.color}"></i>${esc(s.name)}</span></span>`;
+
+/* ---------- atterrissage du mois en cours ----------
+   Projection = réalisé à ce jour + objectif des jours restants × taux de réalisation du mois (réalisé / objectif à ce jour).
+   Les objectifs journaliers portent déjà la saisonnalité, donc la projection aussi. */
+function finishLanding(o) {
+  o.obj = o.objTD + o.objRest; o.rate = o.objTD ? o.real / o.objTD : null;
+  if (o.proj == null) o.proj = o.rate == null ? null : o.real + o.objRest * o.rate;
+  o.gap = o.obj && o.proj != null ? (o.proj - o.obj) / o.obj * 100 : null;
+  o.need = o.daysRest ? Math.max(o.obj - o.real, 0) / o.daysRest : null; o.plan = o.daysRest ? o.objRest / o.daysRest : null;
+  return o;
+}
+function landing(s) {
+  if (!s.open) return null;
+  const m0 = lastDay.slice(0, 8) + "01", o = { s, real: 0, objTD: 0, objRest: 0, daysRest: 0 };
+  eachDay(s, m0 < s.open ? s.open : m0, lastDay, x => { o.real += x.real || 0; o.objTD += x.obj || 0; });
+  eachDay(s, addDays(lastDay, 1), monthEnd(lastDay), x => { if (x.obj > 0) { o.objRest += x.obj; o.daysRest++; } });
+  return finishLanding(o);
+}
+function landingAll(stores) {
+  const L = stores.map(landing).filter(Boolean), t = { s: null, real: 0, objTD: 0, objRest: 0, daysRest: 0, proj: 0 };
+  L.forEach(l => { t.real += l.real; t.objTD += l.objTD; t.objRest += l.objRest; t.proj += l.proj || 0; t.daysRest = Math.max(t.daysRest, l.daysRest); });
+  return { L, T: finishLanding(t) };
+}
+function landingRow(l) {
+  const max = Math.max(l.obj, l.proj || 0, 1) * 1.06, w = v => Math.max(0, Math.min(100, v / max * 100)).toFixed(1) + "%", col = l.s ? l.s.color : "var(--fg)";
+  const need = l.daysRest ? (l.real >= l.obj ? "Objectif du mois déjà atteint." : `Pour atteindre l'objectif : <b>${eur(l.need)} par jour</b> sur les ${l.daysRest} jours ouverts restants (prévu : ${eur(l.plan)}).`) : "Mois terminé.";
+  return `<div class="lrow${l.s ? "" : " tot"}"${l.s ? ` data-store="${l.s.code}"` : ""}>
+    <div>${l.s ? dot(l.s) : "<b>Total</b>"}</div>
+    <div class="track" title="Réalisé ${eur(l.real)} · projection ${eur(l.proj)} · objectif ${eur(l.obj)}"><span class="proj" style="width:${w(l.proj || 0)};background:${col}"></span><span class="fill" style="width:${w(l.real)};background:${col}"></span><span class="goal" style="left:${w(l.obj)}"></span></div>
+    <div class="n">${gapPill(l.gap)}</div>
+    <div class="sub">Réalisé <b>${eur(l.real)}</b> · projection fin de mois <b>${eur(l.proj)}</b> · objectif ${eur(l.obj)}. ${need}</div>
+  </div>`;
+}
+
+/* ---------- alertes : ce qui mérite un coup d'œil, sur les derniers jours ---------- */
+function alerts(stores) {
+  const out = [], L = landingAll(STORES).L;
+  stores.forEach(s => {
+    if (!s.open) return;
+    const od = [];
+    for (let d = lastDay; d >= s.open && od.length < 3; d = addDays(d, -1)) { const x = s.days.get(d); if (openDay(x) && x.obj > 0) od.unshift((x.real - x.obj) / x.obj * 100); }
+    if (od.length === 3 && od.every(g => g < -10)) out.push({ k: "bad", s, t: "3 jours de suite à plus de 10 % sous l'objectif", d: od.map(signed).join(" · ") });
+    if (od.length === 3 && od.every(g => g >= 0)) out.push({ k: "ok", s, t: "3 jours de suite au-dessus de l'objectif", d: od.map(signed).join(" · ") });
+    const l = L.find(x => x.s === s);
+    if (l && l.daysRest && l.gap != null && l.gap < -10) out.push({ k: "bad", s, t: "Fin de mois projetée à " + signed(l.gap) + " de l'objectif", d: "projection " + eur(l.proj) + " pour un objectif de " + eur(l.obj) });
+    const a7 = agg([s], addDays(lastDay, -6), lastDay), a28 = agg([s], addDays(lastDay, -34), addDays(lastDay, -7));
+    if (a7.namedP != null && a28.namedP != null && a7.namedP < a28.namedP - 5) out.push({ k: "warn", s, t: "Tickets nommés en baisse", d: pc(a7.namedP) + " sur 7 jours, contre " + pc(a28.namedP) + " les 4 semaines d'avant" });
+    if (a7.payP != null && a28.payP != null && a7.payP > a28.payP + 5) out.push({ k: "warn", s, t: "Payroll qui pèse plus lourd", d: nf1.format(a7.payP) + " % du CA sur 7 jours, contre " + nf1.format(a28.payP) + " % les 4 semaines d'avant" });
+    if (HIST.includes(s.code)) { const h = aggH([s], addDays(lastDay, -6), lastDay); if (h.pct != null && h.pct < -10) out.push({ k: "warn", s, t: "7 derniers jours à " + signed(h.pct) + " vs N-1", d: eur(h.r26) + " contre " + eur(h.r25) + " l'an dernier" }); }
+  });
+  // une carte par magasin, la plus grave en premier
+  const ord = { bad: 0, warn: 1, ok: 2 }, by = new Map();
+  out.sort((a, b) => ord[a.k] - ord[b.k]).forEach(a => { if (!by.has(a.s)) by.set(a.s, { k: a.k, s: a.s, items: [] }); by.get(a.s).items.push(a); });
+  return [...by.values()].sort((a, b) => ord[a.k] - ord[b.k]);
+}
+const alertCard = a => `<button class="alert ${a.k}" data-store="${a.s.code}"><span class="ic">${a.k === "bad" ? "✗" : a.k === "warn" ? "⚠" : "✓"}</span><span><b>${esc(a.s.name)}</b>${a.items.map(x => `<span class="it">${esc(x.t)}<small>${esc(x.d)}</small></span>`).join("")}</span></button>`;
+
+/* ---------- barres horizontales ---------- */
+const hbar = (v, max, col) => `<div class="track thin"><span class="fill" style="width:${max > 0 && v > 0 ? Math.max(v / max * 100, 1).toFixed(1) : 0}%;background:${col}"></span></div>`;
+const dbar = (v, max, col) => { const w = max > 0 && v ? Math.min(Math.abs(v) / max * 50, 50) : 0; return `<div class="dbar"><i style="${v >= 0 ? "left:50%" : "right:50%"};width:${w.toFixed(1)}%;background:${col};border-radius:${v >= 0 ? "0 4px 4px 0" : "4px 0 0 4px"}"></i></div>`; };
+
+/* ---------- profil par jour de semaine (depuis le début du fichier) ---------- */
+function weekdayProfile(stores) {
+  const byDate = new Map();
+  stores.forEach(s => eachDay(s, firstDay, lastDay, (x, d) => { if (!openDay(x)) return; const o = byDate.get(d) || { real: 0, obj: 0, h: 0, tk: 0, realTk: 0 }; o.real += x.real; o.obj += x.obj || 0; o.h += x.h || 0; if (x.tk) { o.tk += x.tk; o.realTk += x.real; } byDate.set(d, o); }));
+  const W = WD.map((label, i) => ({ label, title: WDL[i], n: 0, real: 0, obj: 0, h: 0, tk: 0, realTk: 0 }));
+  byDate.forEach((o, d) => { const w = W[wdIdx(d)]; w.n++; w.real += o.real; w.obj += o.obj; w.h += o.h; w.tk += o.tk; w.realTk += o.realTk; });
+  W.forEach(w => { w.avg = w.n ? w.real / w.n : null; w.avgTk = w.n ? w.tk / w.n : null; w.atv = w.tk ? w.realTk / w.tk : null; w.perH = w.h ? w.real / w.h : null; w.gap = w.obj ? (w.real - w.obj) / w.obj * 100 : null; });
+  return W;
+}
+
+/* ---------- audits (même mot de passe administrateur) ---------- */
+const ALIAS = { ELSENE: ["elsene", "ixelles", "universit"], BASCULE: ["bascule", "uccle", "ukkel"], STOCKEL: ["stockel", "stokkel"], MECHELEN: ["mechelen", "malines"], WEMMEL: ["wemmel"], BRASSCHAAT: ["brasschaat"] };
+const audStore = a => STORES.find(s => s.code === a.code) || STORES.find(s => { const n = (a.name + " " + a.code).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); return (ALIAS[s.code] || []).some(k => n.includes(k)); });
+async function loadAudits() {
+  AUD = "loading";
+  try { const r = await api("dashboard", { pin: sessionStorage.getItem(PIN_KEY) }); AUD = r.audits.filter(a => a.date && a.score != null).map(a => ({ s: audStore(a), w: monday(a.date), date: a.date, score: a.score, nc: a.nc })).filter(a => a.s); }
+  catch (e) { AUD = "err"; }
+  if (view === "ana" && DATA) render();
+}
+
+/* ---------- onglet « Analyses » ---------- */
+function renderAna() {
+  const [from, to] = range(), sel = inScope();
+  const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
+  const perName = PERIODS.find(p => p[0] === period)[1], per = esc(perName.toLowerCase());
+  $("#hdr").textContent = "Données au " + frDay(lastDay);
+  if (AUD == null) loadAudits();
+
+  // 1. classement
+  const rank = STORES.filter(s => s.open && s.open <= to).map(s => {
+    const a = agg([s], from, to); let best = null, worst = null;
+    eachDay(s, from < s.open ? s.open : from, to, (x, d) => { if (!openDay(x)) return; if (!best || x.real > best.real) best = { d, real: x.real }; if (!worst || x.real < worst.real) worst = { d, real: x.real }; });
+    return { s, a, best, worst, h: HIST.includes(s.code) ? aggH([s], from, to) : null };
+  }).filter(r => r.a.days).sort((x, y) => (y.a.gap ?? -1e9) - (x.a.gap ?? -1e9));
+  const gMax = Math.max(10, ...rank.map(r => Math.abs(r.a.gap || 0)));
+
+  // 2. productivité
+  const prod = STORES.map(s => ({ s, a: agg([s], from, to) })).filter(r => r.a.days), PT = agg(STORES, from, to);
+  prod.forEach(r => r.perH = r.a.h ? r.a.real / r.a.h : null);
+  const phMax = Math.max(1, ...prod.map(r => r.perH || 0));
+  const WP = weekdayProfile(sel);
+
+  // 3. trafic ou panier
+  const H = STORES.filter(s => HIST.includes(s.code));
+  const deco = t => { if (!t.t25 || !t.t26) return null; const a26 = t.r26 / t.t26, a25 = t.r25 / t.t25; return { t, traf: (t.t26 - t.t25) * a25, pan: (a26 - a25) * t.t26, ca: t.r25 ? (t.r26 - t.r25) / t.r25 * 100 : null }; };
+  const dec = H.map(s => ({ s, d: deco(aggT([s], from, to)) })), decT = deco(aggT(H, from, to));
+  const dMax = Math.max(1, ...dec.concat([{ d: decT }]).filter(r => r.d).flatMap(r => [Math.abs(r.d.traf), Math.abs(r.d.pan)]));
+  const decRow = (label, d, tot) => d ? `<div class="lrow${tot ? " tot" : ""}"><div>${label}</div>
+      <div class="stack" style="gap:6px"><div class="duo"><small>Trafic</small>${dbar(d.traf, dMax, "var(--s1)")}<span class="n">${signedEur(d.traf)}</span></div><div class="duo"><small>Panier</small>${dbar(d.pan, dMax, "var(--s4)")}<span class="n">${signedEur(d.pan)}</span></div></div>
+      <div class="n">${evoPill(d.ca)}</div>
+      <div class="sub">CA ${signed(d.ca)} vs N-1 : tickets <b>${signed(d.t.tkPct)}</b>, ticket moyen <b>${signed(d.t.atvPct)}</b>.</div></div>`
+    : `<div class="lrow"><div>${label}</div><div class="muted" style="font-size:.88rem">Pas de tickets N-1 sur cette période.</div><div></div></div>`;
+
+  // 4. jours de semaine : une ligne par magasin
+  const heat = STORES.filter(s => s.open).map(s => ({ s, w: weekdayProfile([s]) }));
+  const heatRow = (label, w) => { const mx = Math.max(...w.map(x => x.avg || 0)); return `<tr><td style="text-align:left">${label}</td>${w.map(x => x.avg == null ? '<td><span class="muted">—</span></td>' : `<td><span class="hc" title="${x.n} ${x.title}s ouverts" style="background:color-mix(in srgb,var(--s1) ${Math.round(8 + 52 * x.avg / mx)}%,transparent);${x.avg === mx ? "font-weight:700" : ""}">${nf0.format(x.avg)}</span></td>`).join("")}</tr>`; };
+
+  // 5. audits et ventes, semaine par semaine
+  const weeks = []; for (let w = monday(lastDay), i = 0; i < 8 && addDays(w, 6) >= firstDay; w = addDays(w, -7), i++) weeks.unshift(w);
+  const audCell = (s, w) => {
+    const a = agg([s], w < firstDay ? firstDay : w, addDays(w, 6)); if (!a.days) return "<td></td>";
+    const list = Array.isArray(AUD) ? AUD.filter(x => x.s === s && x.w === w) : [], au = list.length ? list.reduce((x, y) => y.date >= x.date ? y : x) : null;
+    return `<td><span class="cell ${au ? scoreLevel(au.score).k : "na"}" title="${au ? "Audit du " + frDay(au.date) + " · " + au.nc + " non-conformité(s)" : "Pas d'audit cette semaine"}">${au ? Math.round(au.score * 100) + " %" : "—"}</span><small class="${a.gap == null ? "flat" : a.gap >= 0 ? "up" : a.gap >= -10 ? "flat" : "down"}">${a.gap == null ? "" : "CA " + signed(a.gap)}</small></td>`;
+  };
+
+  $("#app").innerHTML = `
+  <div class="stack">
+    <div class="filters">
+      ${viewSeg()}
+      <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Magasin"><button data-s="ALL" aria-pressed="${scope === "ALL"}">Groupe</button>${STORES.map(s => `<button data-s="${s.code}" aria-pressed="${scope === s.code}">${esc(s.name)}</button>`).join("")}</div>
+    </div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">Analyses · ${esc(perName)} · du ${frDay(from)} au ${frDay(to)}</p><h2>${esc(scopeName)}</h2></div>
+    <nav class="chips" aria-label="Sections"><a href="#a-rank">🏆 Classement</a><a href="#a-prod">⏱ Productivité</a><a href="#a-deco">🧾 Trafic ou panier</a><a href="#a-week">📅 Jours de la semaine</a><a href="#a-aud">✅ Audits et ventes</a></nav>
+
+    <div class="card stack" id="a-rank">
+      <h3>🏆 Classement des magasins : ${per}</h3>
+      <p class="hint">Du magasin le plus en avance sur son objectif au plus en retard. La barre part du centre : à droite au-dessus de l'objectif, à gauche en dessous.</p>
+      <div>${rank.map((r, i) => `<div class="lrow${scope === r.s.code ? " sel" : ""}" data-store="${r.s.code}">
+        <div class="row" style="gap:8px;flex-wrap:nowrap"><span class="rank">${i + 1}</span>${dot(r.s)}</div>
+        ${dbar(r.a.gap, gMax, r.s.color)}
+        <div class="n">${gapPill(r.a.gap)}</div>
+        <div class="sub">CA <b>${eur(r.a.real)}</b> pour un objectif de ${eur(r.a.obj)}${r.h && r.h.pct != null ? " · " + signed(r.h.pct) + " vs N-1" : ""}${r.best && r.a.days > 1 ? ` · meilleur jour : ${frDay(r.best.d)} (${eur(r.best.real)}) · moins bon : ${frDay(r.worst.d)} (${eur(r.worst.real)})` : ""}</div>
+      </div>`).join("")}</div>
+    </div>
+
+    <div class="card stack" id="a-prod">
+      <h3>⏱ Productivité : ${per}</h3>
+      <p class="hint">Chiffre d'affaires réalisé par heure prestée (heures du planning) et poids du payroll dans le CA. Plus la barre est longue, plus l'heure travaillée rapporte.</p>
+      <div>${prod.map(r => `<div class="lrow${scope === r.s.code ? " sel" : ""}" data-store="${r.s.code}">
+        <div>${dot(r.s)}</div>${hbar(r.perH, phMax, r.s.color)}
+        <div class="n"><b>${r.perH == null ? "—" : nf0.format(r.perH) + " € / h"}</b></div>
+        <div class="sub">${nf0.format(r.a.h)} heures prestées · payroll ${eur(r.a.pay)}, soit <b>${r.a.payP == null ? "—" : nf1.format(r.a.payP) + " %"}</b> du CA</div>
+      </div>`).join("")}
+      <div class="lrow tot"><div><b>Groupe</b></div><div></div><div class="n"><b>${PT.h ? nf0.format(PT.real / PT.h) + " € / h" : "—"}</b></div><div class="sub">${nf0.format(PT.h)} heures prestées · payroll ${eur(PT.pay)}, soit <b>${PT.payP == null ? "—" : nf1.format(PT.payP) + " %"}</b> du CA</div></div></div>
+      <h3 style="font-size:1.1rem;margin-top:6px">CA par heure prestée selon le jour : ${esc(scopeName)}</h3>
+      <p class="hint">Depuis le 1er septembre. Un jour nettement plus bas que les autres est un jour sur-staffé, un jour nettement plus haut un jour tendu.</p>
+      <div class="chart" id="a1"></div>
+    </div>
+
+    <div class="card stack" id="a-deco">
+      <div class="row" style="justify-content:space-between"><h3>🧾 Trafic ou panier : ${per}</h3>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Effet trafic (nombre de tickets)</span><span><i style="background:var(--s4)"></i>Effet panier (ticket moyen)</span></div></div>
+      <p class="hint">D'où vient l'écart de CA avec l'an dernier : plus ou moins de clients (trafic), ou des tickets plus ou moins gros (panier). Barres à droite : gain en euros, à gauche : perte. 4 magasins avec historique.</p>
+      <div>${dec.map(r => decRow(dot(r.s), r.d)).join("")}${decRow("<b>Total 4 magasins</b>", decT, true)}</div>
+      <p class="muted" style="font-size:.85rem">Calculé sur les jours où les tickets des deux années sont connus (tickets N-1 disponibles depuis fin septembre 2025).</p>
+    </div>
+
+    <div class="card stack" id="a-week">
+      <h3>📅 Jours de la semaine</h3>
+      <p class="hint">CA moyen d'un jour ouvert, depuis le 1er septembre. Plus la case est foncée, plus le jour est fort pour ce magasin ; le meilleur jour est en gras.</p>
+      <div class="tbl"><table class="heat">
+        <thead><tr><th>Magasin</th>${WD.map(d => `<th style="text-align:center">${d}</th>`).join("")}</tr></thead>
+        <tbody>${heat.map(r => heatRow(dot(r.s), r.w)).join("")}</tbody>
+      </table></div>
+      <h3 style="font-size:1.1rem;margin-top:6px">Le détail pour ${esc(scopeName)}</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Jour</th><th class="n">CA moyen</th><th class="n">Écart vs objectif</th><th class="n">Tickets / jour</th><th class="n">Ticket moyen</th><th class="n">CA / heure</th></tr></thead>
+        <tbody>${WP.filter(w => w.n).map(w => `<tr><td style="text-transform:capitalize">${w.title}</td><td class="n"><b>${eur(w.avg)}</b></td><td class="n">${gapPill(w.gap)}</td><td class="n">${w.avgTk ? nf0.format(w.avgTk) : "—"}</td><td class="n">${w.atv == null ? "—" : nf1.format(w.atv) + " €"}</td><td class="n">${w.perH == null ? "—" : nf0.format(w.perH) + " €"}</td></tr>`).join("")}</tbody>
+      </table></div>
+    </div>
+
+    <div class="card stack" id="a-aud">
+      <h3>✅ Audits et ventes, semaine par semaine</h3>
+      <p class="hint">La pastille est le score de l'audit de la semaine (✓ 90 % et plus, ⚠ 70 à 89 %, ✗ en dessous). En dessous, l'écart du CA de la semaine par rapport à l'objectif. Un magasin bien tenu vend-il mieux ?</p>
+      ${AUD === "err" ? `<p class="note err">Les audits n'ont pas pu être chargés. Recharge la page pour réessayer.</p>` : AUD === "loading" || AUD == null ? `<p class="muted">Chargement des audits…</p>` : ""}
+      <div class="tbl"><table class="aud">
+        <thead><tr><th>Magasin</th>${weeks.map(w => `<th style="text-align:center" title="Semaine du ${frDay(w)}">S${weekNo(w)}</th>`).join("")}</tr></thead>
+        <tbody>${STORES.filter(s => s.open).map(s => `<tr><td>${dot(s)}</td>${weeks.map(w => audCell(s, w)).join("")}</tr>`).join("")}</tbody>
+      </table></div>
+    </div>
+    <p class="muted" style="font-size:.85rem">Source : fichier « Projection CA 2026-2027 » et audits hebdomadaires. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <a href="facturation.html">Demandes de facture</a> · <button class="link" id="logout">Se déconnecter</button></p>
+  </div>`;
+
+  bindCommon();
+  barChart($("#a1"), WP.filter(w => w.n), w => w.perH || 0, null, v => nf0.format(v) + " €",
+    i => { const w = WP.filter(x => x.n)[i]; return `<b style="text-transform:capitalize">${w.title}</b><br>CA par heure : <b>${w.perH == null ? "—" : nf0.format(w.perH) + " €"}</b><br>CA moyen : ${eur(w.avg)}<br>${w.n} jours ouverts`; }, scope === "ALL" ? "var(--s1)" : sel[0].color);
+}

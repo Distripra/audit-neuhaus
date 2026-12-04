@@ -595,7 +595,7 @@ function renderAna() {
    - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
    Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
    moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
-const RENT_KEY = "neuhaus-rent-params-v3";
+const RENT_KEY = "neuhaus-rent-params-v4";
 const RENT_DEF = {
   margin: 46,            // % — choix de Nicolas (04/12/2026) ; les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026
   staffMode: "pct",      // "pct" : personnel = % du CA ; "hours" : heures du planning × coût horaire
@@ -603,14 +603,15 @@ const RENT_DEF = {
   hourCost: 25,          // €/h — coût réel moyen
   growthRest: 0,         // % vs N-1 appliqué aux mois suivants pour les 4 magasins historiques
   // € par mois. local = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ;
-  // central = quote-part des frais centraux « rétribution de tiers et assurances » (613, ~20 000 €/mois répartis sur 6 magasins)
+  // central = quote-part des frais centraux « rétribution de tiers et assurances » (613, ~22 000 €/mois de juil. à oct. 2026, répartis sur 6 magasins)
+  // amortissements = dotation d'octobre 2026 ; charges financières = moyenne juil.-oct. 2026 (situation au 31/10/2026)
   stores: {
-    ELSENE:     { rent: 5104, local: 1059, central: 3333, amort: 2077, fin: 681 },
-    BASCULE:    { rent: 2292, local: 888,  central: 3333, amort: 778,  fin: 550 },
-    STOCKEL:    { rent: 3747, local: 1044, central: 3333, amort: 1124, fin: 534 },
-    MECHELEN:   { rent: 3600, local: 931,  central: 3333, amort: 1495, fin: 522 },
-    WEMMEL:     { rent: 3238, local: 782,  central: 3333, amort: 150,  fin: 572 },
-    BRASSCHAAT: { rent: 3000, local: 800,  central: 3333, amort: 0,    fin: 0, guess: true }
+    ELSENE:     { rent: 5104, local: 1059, central: 3667, amort: 2693, fin: 694 },
+    BASCULE:    { rent: 2292, local: 888,  central: 3667, amort: 956,  fin: 628 },
+    STOCKEL:    { rent: 3747, local: 1044, central: 3667, amort: 1383, fin: 642 },
+    MECHELEN:   { rent: 3600, local: 931,  central: 3667, amort: 2271, fin: 698 },
+    WEMMEL:     { rent: 3238, local: 782,  central: 3667, amort: 267,  fin: 600 },
+    BRASSCHAAT: { rent: 3000, local: 800,  central: 3667, amort: 1656, fin: 0, guess: true }
   }
 };
 const FY_END = "2027-08-31";
@@ -816,7 +817,7 @@ function renderHyp() {
       ["Fichier de projection", "Google Sheet « Projection CA 2026-2027 v2 » (Drive, dossier PILOTAGE 2026/2027), un onglet par magasin, une ligne par jour du 1er sept. 2026 au 31 août 2027."],
       ["Mise à jour", "Chaque matin vers 10 h, le CA, les tickets et les % de tickets nommés de la veille sont repris de Power BI (tâche planifiée sur le PC de Nicolas, Chrome ouvert et connecté à Power BI)."],
       ["Heures et payroll", "Colonnes « Heures prestées » et « Coût payroll réel » du fichier, alimentées par le Planning Distripra."],
-      ["Comptes d'exploitation", "Comptes d'exploitation Distripra par magasin, envoyés par Dirk Timmermans : exercice complet au 30/06/2026 et situation au 30/09/2026. Base de la structure de coûts de l'onglet Rentabilité."],
+      ["Comptes d'exploitation", "Comptes d'exploitation Distripra par magasin, envoyés par Dirk Timmermans : exercice complet au 30/06/2026 et situation au 31/10/2026. Base de la structure de coûts de l'onglet Rentabilité. Contrôle : appliquée à juillet-octobre 2026, la méthode retrouve le résultat comptable (−66 k€ sur 4 mois)."],
       ["Audits", "Google Sheet des audits (onglets Audits et Détail), lu pour l'onglet Analyses."]
     ])}
     ${sec("Chiffre d'affaires", [
@@ -837,12 +838,12 @@ function renderHyp() {
       ["Principe", "Un compte de résultat estimé par magasin, recalculé pour la période choisie : CA réel × structure de coûts. Ce n'est pas une situation comptable."],
       ["Marge brute", nf0.format(P.margin) + " % du CA, hypothèse fixée par Nicolas le 04/12/2026. Pour comparaison, les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026 (variations de stock comprises)."],
       ["Redevances Neuhaus", "Aucune ligne séparée : tout est compris dans la marge (prix d'achat des produits), confirmé par Nicolas le 04/12/2026."],
-      ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison, les comptes 2025-26 montrent environ 10 à 12 % du CA en frais de personnel (comptes 620 à 629)."],
+      ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison : 11,9 % du CA sur l'exercice 2025-26 et 17,7 % de juillet à octobre 2026 dans les comptes (620 à 629) ; au-delà d'environ 16 % de personnel, la société devient déficitaire à 42 % de marge (analyse du 30/11/2026)."],
       ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],
       ["Frais locaux", "Énergie et entretien, administration, frais d'exploitation (611, 612, 614) de chaque magasin, moyenne 2025-26."],
-      ["Frais centraux", "Rétribution de tiers et assurances (613) : environ 20 000 € par mois pour le groupe, répartis à parts égales sur les 6 magasins."],
+      ["Frais centraux", "Rétribution de tiers et assurances (613) : environ 22 000 € par mois pour le groupe de juillet à octobre 2026 (209 k€ sur l'exercice 2025-26), répartis à parts égales sur les 6 magasins, comme dans les comptes."],
       ["EBITDA", "Marge brute − personnel − loyer − frais locaux − frais centraux."],
-      ["Résultat avant impôt", "EBITDA − amortissements (63) − charges financières, montants mensuels des comptes."],
+      ["Résultat avant impôt", "EBITDA − amortissements (63, dotation d'octobre 2026) − charges financières (moyenne juillet-octobre 2026)."],
       ["Point mort", "CA qu'il aurait fallu sur la période pour un résultat avant impôt nul."],
       ["Projection plancher", "Le réalisé à date est conservé tel quel. Chaque jour restant jusqu'au 31 août 2027 est compté au réalisé N-1 du même jour" + (P.growthRest ? " " + signed(P.growthRest) : "") + ". Brasschaat, sans vrai N-1, suit son rythme réel depuis l'ouverture rapporté à sa référence théorique."],
       ["Projection si objectif atteint", "Même chose, mais chaque jour restant est compté à son objectif (N-1 + 5 %)."],
@@ -851,7 +852,7 @@ function renderHyp() {
       ["Modifier", "Bloc « Hypothèses (modifiables) » en bas de l'onglet Rentabilité. Les modifications restent sur l'appareil qui les fait."]
     ])}
     ${sec("À compléter pour fiabiliser", [
-      ["Brasschaat", "Loyer réel, montant des aménagements (amortissements) et charges financières : valeurs provisoires aujourd'hui."],
+      ["Brasschaat", "Loyer réel (aucun loyer n'apparaît encore dans les comptes au 31/10/2026) : valeur provisoire de 3 000 €/mois. Amortissements repris d'octobre 2026."],
       ["Frais centraux (613)", "Détail de ce que contient ce compte (honoraires de gestion, comptable, assurances, autre personnel ?) pour éviter de compter deux fois du personnel."],
       ["Marge par magasin", "Marge réelle par magasin si disponible (aujourd'hui un taux unique pour tous)."],
       ["Nouvelles situations comptables", "À chaque situation de Dirk, mettre à jour les montants mensuels et la marge."]

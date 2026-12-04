@@ -836,6 +836,7 @@ function renderHyp() {
     ${sec("Rentabilité* (estimatif)", [
       ["Principe", "Un compte de résultat estimé par magasin, recalculé pour la période choisie : CA réel × structure de coûts. Ce n'est pas une situation comptable."],
       ["Marge brute", nf0.format(P.margin) + " % du CA, hypothèse fixée par Nicolas le 04/12/2026. Pour comparaison, les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026 (variations de stock comprises)."],
+      ["Redevances Neuhaus", "Aucune ligne séparée : tout est compris dans la marge (prix d'achat des produits), confirmé par Nicolas le 04/12/2026."],
       ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison, les comptes 2025-26 montrent environ 10 à 12 % du CA en frais de personnel (comptes 620 à 629)."],
       ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],
       ["Frais locaux", "Énergie et entretien, administration, frais d'exploitation (611, 612, 614) de chaque magasin, moyenne 2025-26."],

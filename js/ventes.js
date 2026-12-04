@@ -595,9 +595,9 @@ function renderAna() {
    - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
    Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
    moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
-const RENT_KEY = "neuhaus-rent-params-v2";
+const RENT_KEY = "neuhaus-rent-params-v3";
 const RENT_DEF = {
-  margin: 42,            // % — marge brute des comptes d'exploitation (41,2 % sur 2025-26, 42 % sur juil.-sept. 2026)
+  margin: 46,            // % — choix de Nicolas (04/12/2026) ; les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026
   staffMode: "pct",      // "pct" : personnel = % du CA ; "hours" : heures du planning × coût horaire
   staffPct: 18,          // % du CA — objectif salarial 2026-27
   hourCost: 25,          // €/h — coût réel moyen
@@ -835,7 +835,7 @@ function renderHyp() {
     ])}
     ${sec("Rentabilité* (estimatif)", [
       ["Principe", "Un compte de résultat estimé par magasin, recalculé pour la période choisie : CA réel × structure de coûts. Ce n'est pas une situation comptable."],
-      ["Marge brute", nf0.format(P.margin) + " % du CA. Source : comptes d'exploitation (41,2 % sur 2025-26, 42 % sur juil.-sept. 2026, variations de stock comprises)."],
+      ["Marge brute", nf0.format(P.margin) + " % du CA, hypothèse fixée par Nicolas le 04/12/2026. Pour comparaison, les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026 (variations de stock comprises)."],
       ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison, les comptes 2025-26 montrent environ 10 à 12 % du CA en frais de personnel (comptes 620 à 629)."],
       ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],
       ["Frais locaux", "Énergie et entretien, administration, frais d'exploitation (611, 612, 614) de chaque magasin, moyenne 2025-26."],

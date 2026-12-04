@@ -169,7 +169,7 @@ async function load(pin) {
   } catch (e) { try { sessionStorage.removeItem(PIN_KEY); } catch (x) {} loginView(e.message); }
 }
 
-const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button><button data-v="rent" aria-pressed="${view === "rent"}">Rentabilité*</button></div>`;
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button><button data-v="rent" aria-pressed="${view === "rent"}">Rentabilité*</button><button data-v="hyp" aria-pressed="${view === "hyp"}">Hypothèses</button></div>`;
 function bindCommon() {
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; if (view === "hist" && scope !== "ALL" && !HIST.includes(scope)) scope = "ALL"; render(); });
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
@@ -181,6 +181,7 @@ function render() {
   if (view === "hist") return renderHist();
   if (view === "ana") return renderAna();
   if (view === "rent") return renderRent();
+  if (view === "hyp") return renderHyp();
   const [from, to] = range(), sel = inScope(), A = agg(sel, from, to);
   const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
   const perName = PERIODS.find(p => p[0] === period)[1];
@@ -594,17 +595,22 @@ function renderAna() {
    - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
    Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
    moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
-const RENT_KEY = "neuhaus-rent-params-v1";
+const RENT_KEY = "neuhaus-rent-params-v2";
 const RENT_DEF = {
-  margin: 42, prov: 10,
-  // montants mensuels (€) — sources : comptes d'exploitation Distripra au 30/06/2026 (exercice complet) et au 30/09/2026
+  margin: 42,            // % — marge brute des comptes d'exploitation (41,2 % sur 2025-26, 42 % sur juil.-sept. 2026)
+  staffMode: "pct",      // "pct" : personnel = % du CA ; "hours" : heures du planning × coût horaire
+  staffPct: 18,          // % du CA — objectif salarial 2026-27
+  hourCost: 25,          // €/h — coût réel moyen
+  growthRest: 0,         // % vs N-1 appliqué aux mois suivants pour les 4 magasins historiques
+  // € par mois. local = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ;
+  // central = quote-part des frais centraux « rétribution de tiers et assurances » (613, ~20 000 €/mois répartis sur 6 magasins)
   stores: {
-    ELSENE:     { rent: 5104, other: 4964, amort: 2077, fin: 681 },
-    BASCULE:    { rent: 2292, other: 4792, amort: 778,  fin: 550 },
-    STOCKEL:    { rent: 3747, other: 4949, amort: 1124, fin: 534 },
-    MECHELEN:   { rent: 3600, other: 4836, amort: 1495, fin: 522 },
-    WEMMEL:     { rent: 3238, other: 4900, amort: 150,  fin: 572 },
-    BRASSCHAAT: { rent: 3000, other: 4900, amort: 0,    fin: 0, guess: true }
+    ELSENE:     { rent: 5104, local: 1059, central: 3333, amort: 2077, fin: 681 },
+    BASCULE:    { rent: 2292, local: 888,  central: 3333, amort: 778,  fin: 550 },
+    STOCKEL:    { rent: 3747, local: 1044, central: 3333, amort: 1124, fin: 534 },
+    MECHELEN:   { rent: 3600, local: 931,  central: 3333, amort: 1495, fin: 522 },
+    WEMMEL:     { rent: 3238, local: 782,  central: 3333, amort: 150,  fin: 572 },
+    BRASSCHAAT: { rent: 3000, local: 800,  central: 3333, amort: 0,    fin: 0, guess: true }
   }
 };
 const FY_END = "2027-08-31";
@@ -612,45 +618,54 @@ let RP = null;
 function rentParams() {
   if (RP) return RP;
   RP = JSON.parse(JSON.stringify(RENT_DEF));
-  try { const v = JSON.parse(localStorage.getItem(RENT_KEY) || "null"); if (v) { RP.margin = v.margin ?? RP.margin; RP.prov = v.prov ?? RP.prov; Object.keys(v.stores || {}).forEach(k => { if (RP.stores[k]) Object.assign(RP.stores[k], v.stores[k]); }); } } catch (e) {}
+  try { const v = JSON.parse(localStorage.getItem(RENT_KEY) || "null"); if (v) { ["margin", "staffMode", "staffPct", "hourCost", "growthRest"].forEach(k => { if (v[k] != null) RP[k] = v[k]; }); Object.keys(v.stores || {}).forEach(k => { if (RP.stores[k]) Object.assign(RP.stores[k], v.stores[k]); }); } } catch (e) {}
   return RP;
 }
 const saveRent = () => { try { localStorage.setItem(RENT_KEY, JSON.stringify(RP)); } catch (e) {} };
 const perDay = m => m * 12 / 365;
+const NOC = { rent: 0, local: 0, central: 0, amort: 0, fin: 0 };
 
-/* P&L d'un magasin sur [from, to] */
+/* P&L d'un magasin sur [from, to] (réalisé) */
 function pnl(s, from, to) {
-  const P = rentParams(), c = P.stores[s.code] || { rent: 0, other: 0, amort: 0, fin: 0 };
-  const o = { s, real: 0, pay: 0, days: 0, cal: 0 };
   if (!s.open) return null;
+  const o = { s, real: 0, h: 0, cal: 0 };
   const f = from < s.open ? s.open : from, t = to < lastDay ? to : lastDay;
-  for (let d = f; d <= t; d = addDays(d, 1)) { o.cal++; const x = s.days.get(d); if (x) { o.real += x.real || 0; o.pay += x.pay || 0; if (x.real) o.days++; } }
-  return finishPnl(o, c, P);
+  for (let d = f; d <= t; d = addDays(d, 1)) { o.cal++; const x = s.days.get(d); if (x) { o.real += x.real || 0; o.h += x.real ? (x.h || 0) : 0; } }
+  return finishPnl(o);
 }
-function finishPnl(o, c, P) {
+function finishPnl(o) {
+  const P = rentParams(), c = P.stores[o.s.code] || NOC;
   o.gm = o.real * P.margin / 100;
-  o.staff = o.pay * (1 + P.prov / 100);
-  o.rent = perDay(c.rent) * o.cal; o.other = perDay(c.other) * o.cal;
+  o.staff = P.staffMode === "hours" && o.h != null ? o.h * P.hourCost : o.real * P.staffPct / 100;
+  o.rent = perDay(c.rent) * o.cal; o.other = perDay((c.local || 0) + (c.central || 0)) * o.cal;
   o.ebitda = o.gm - o.staff - o.rent - o.other;
   o.below = (perDay(c.amort) + perDay(c.fin)) * o.cal;
   o.res = o.ebitda - o.below;
   o.ebP = o.real ? o.ebitda / o.real * 100 : null; o.resP = o.real ? o.res / o.real * 100 : null;
-  o.be = P.margin ? (o.staff + o.rent + o.other + o.below) / (P.margin / 100) : null;   // CA qui aurait donné un résultat nul
+  // point mort : CA pour un résultat nul (le personnel suit le CA en mode %)
+  const varP = P.margin / 100 - (P.staffMode === "hours" ? 0 : P.staffPct / 100);
+  o.be = varP > 0 ? (o.rent + o.other + o.below + (P.staffMode === "hours" ? o.staff : 0)) / varP : null;
   return o;
 }
-const sumPnl = L => { const t = { s: null, real: 0, gm: 0, staff: 0, rent: 0, other: 0, ebitda: 0, below: 0, res: 0, be: 0 }; L.forEach(o => ["real", "gm", "staff", "rent", "other", "ebitda", "below", "res", "be"].forEach(k => t[k] += o[k] || 0)); t.ebP = t.real ? t.ebitda / t.real * 100 : null; t.resP = t.real ? t.res / t.real * 100 : null; return t; };
+const sumPnl = L => { const t = { s: null, real: 0, ref: 0, gm: 0, staff: 0, rent: 0, other: 0, ebitda: 0, below: 0, res: 0, be: 0 }; L.forEach(o => ["real", "ref", "gm", "staff", "rent", "other", "ebitda", "below", "res", "be"].forEach(k => t[k] += o[k] || 0)); t.ebP = t.real ? t.ebitda / t.real * 100 : null; t.resP = t.real ? t.res / t.real * 100 : null; t.vsRef = t.ref ? (t.real - t.ref) / t.ref * 100 : null; return t; };
 
-/* projection sur l'exercice complet (1er sept. → 31 août) */
-function pnlYear(s) {
+/* Projection de l'exercice (1er sept. → 31 août) :
+   réalisé à date (les faits), puis pour chaque jour restant :
+   - scénario « plancher » : le réalisé N-1 du même jour (× 1 + croissance choisie, 0 % par défaut) ;
+   - scénario « objectif » : l'objectif du jour (N-1 + 5 %).
+   Brasschaat n'a pas de N-1 réel (référence théorique) : son plancher suit son rythme réel depuis l'ouverture vs cette référence. */
+const NO_REAL_N1 = ["BRASSCHAAT"];
+function pnlYear(s, mode) {
   if (!s.open) return null;
-  const P = rentParams(), c = P.stores[s.code] || { rent: 0, other: 0, amort: 0, fin: 0 };
-  const td = pnl(s, firstDay, lastDay);
-  let obj = 0, objRest = 0, calRest = 0;
-  for (let d = s.open; d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (x) obj += x.obj || 0; }
-  for (let d = addDays(lastDay, 1); d <= FY_END; d = addDays(d, 1)) { calRest++; const x = s.days.get(d); if (x) objRest += x.obj || 0; }
-  const rate = obj ? td.real / obj : 1, payDay = td.cal ? td.pay / td.cal : 0;
-  const o = { s, real: td.real + objRest * rate, pay: td.pay + payDay * calRest, cal: td.cal + calRest, rate };
-  return finishPnl(o, c, P);
+  const P = rentParams();
+  let real = 0, refTD = 0, h = 0, cal = 0, refAll = 0;
+  for (let d = s.open; d <= lastDay; d = addDays(d, 1)) { cal++; const x = s.days.get(d); if (!x) continue; refAll += x.ref || 0; if (x.real) { real += x.real; refTD += x.ref || 0; h += x.h || 0; } }
+  const idxY = refTD ? real / refTD : 1, f = NO_REAL_N1.includes(s.code) ? idxY : 1 + P.growthRest / 100;
+  let rest = 0;
+  for (let d = addDays(lastDay, 1); d <= FY_END; d = addDays(d, 1)) { cal++; const x = s.days.get(d); if (!x) continue; refAll += x.ref || 0; rest += mode === "obj" ? (x.obj || 0) : (x.ref || 0) * f; }
+  const o = { s, real: real + rest, realTD: real, rest, h: h + (real ? rest * h / real : 0), cal, ref: refAll, f, hist: HIST.includes(s.code) };
+  finishPnl(o); o.vsRef = refAll ? (o.real - refAll) / refAll * 100 : null;
+  return o;
 }
 
 const money = v => v == null || isNaN(v) ? "—" : (v < 0 ? "−" : "") + nf0.format(Math.abs(v)) + " €";
@@ -664,7 +679,8 @@ function renderRent() {
   $("#hdr").textContent = "Données au " + frDay(lastDay);
   const rows = STORES.map(s => pnl(s, from, to)).filter(o => o && o.cal), T = sumPnl(rows);
   const A = scope === "ALL" ? T : (rows.find(o => o.s.code === scope) || sumPnl([]));
-  const yr = STORES.map(pnlYear).filter(Boolean), YT = sumPnl(yr), Y = scope === "ALL" ? YT : (yr.find(o => o.s.code === scope) || sumPnl([]));
+  const yr = STORES.map(s => pnlYear(s)).filter(Boolean), YT = sumPnl(yr), Y = scope === "ALL" ? YT : (yr.find(o => o.s.code === scope) || sumPnl([]));
+  const yo = STORES.map(s => pnlYear(s, "obj")).filter(Boolean), YOT = sumPnl(yo), YO = scope === "ALL" ? YOT : (yo.find(o => o.s.code === scope) || sumPnl([]));
   // cumul hebdomadaire de l'EBITDA estimé depuis le 1er septembre, par magasin
   const WKS = []; for (let w = monday(firstDay); w <= lastDay; w = addDays(w, 7)) WKS.push(w);
   const CW = WKS.map(w => { const e = addDays(w, 6) > lastDay ? lastDay : addDays(w, 6); return { label: "S" + weekNo(w), title: "Cumul au " + frDay(e), e }; });
@@ -674,9 +690,9 @@ function renderRent() {
   const detail = o => `<div class="tbl"><table><tbody>
       ${line("CA réalisé HTVA", o.real, null)}
       ${line("Marge brute (" + nf0.format(P.margin) + " %)", o.gm, null)}
-      ${line("Personnel (planning + " + nf0.format(P.prov) + " % provisions)", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
+      ${line(P.staffMode === "hours" ? "Personnel (heures du planning × " + nf0.format(P.hourCost) + " €/h)" : "Personnel (" + nf0.format(P.staffPct) + " % du CA)", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
       ${line("Loyer et charges locatives", -o.rent, o.real ? -o.rent / o.real * 100 : null)}
-      ${line("Énergie, administration, tiers, assurances, divers", -o.other, o.real ? -o.other / o.real * 100 : null)}
+      ${line("Énergie, administration, frais centraux et assurances", -o.other, o.real ? -o.other / o.real * 100 : null)}
       ${line("<b>EBITDA estimé</b>", o.ebitda, o.ebP, true)}
       ${line("Amortissements et charges financières", -o.below, null)}
       ${line("<b>Résultat avant impôt estimé</b>", o.res, o.resP, true)}
@@ -697,7 +713,7 @@ function renderRent() {
       <div class="card kpi"><span class="eyebrow">EBITDA estimé*</span><b>${money(A.ebitda)}</b><span class="muted" style="font-size:.85rem">${pctS(A.ebP)} du CA</span></div>
       <div class="card kpi"><span class="eyebrow">Résultat avant impôt*</span><b>${money(A.res)}</b><span class="muted" style="font-size:.85rem">${pctS(A.resP)} du CA</span></div>
       <div class="card kpi"><span class="eyebrow">CA du point mort</span><b>${eur(A.be)}</b><span class="muted" style="font-size:.85rem">${A.be ? (A.real >= A.be ? "dépassé de " + eur(A.real - A.be) : "manque " + eur(A.be - A.real)) : ""}</span></div>
-      <div class="card kpi"><span class="eyebrow">Projection exercice*</span><b>${money(Y.res)}</b><span class="muted" style="font-size:.85rem">au 31 août 2027 · CA ${eur(Y.real)}</span></div>
+      <div class="card kpi"><span class="eyebrow">Projection exercice*</span><b>${money(Y.res)}</b><span class="muted" style="font-size:.85rem">plancher (reste de l'année = N-1) · ${money(YO.res)} si objectif atteint</span></div>
     </div>
 
     <div class="card stack">
@@ -707,21 +723,21 @@ function renderRent() {
         <tbody>${rows.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}${P.stores[o.s.code] && P.stores[o.s.code].guess ? ' <span class="muted" title="Frais fixes à confirmer">(?)</span>' : ""}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${eur(o.gm)}</td><td class="n">${money(-o.staff)}</td><td class="n">${money(-o.rent)}</td><td class="n">${money(-o.other)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td><td class="n">${eur(o.be)}</td></tr>`).join("")}
         <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.gm)}</td><td class="n">${money(-T.staff)}</td><td class="n">${money(-T.rent)}</td><td class="n">${money(-T.other)}</td><td class="n">${resPill(T.ebitda)}</td><td class="n">${pctS(T.ebP)}</td><td class="n">${resPill(T.res)}</td><td class="n">${eur(T.be)}</td></tr></tbody>
       </table></div>
-      <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé.</p>
+      <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé ; le personnel suit le CA.</p>
     </div>
 
     <div class="charts2">
       <div class="card stack"><h3>Compte de résultat estimé* : ${esc(perName.toLowerCase())}</h3>${detail(A)}</div>
-      <div class="card stack"><h3>Projection sur l'exercice (sept. 2026 → août 2027)*</h3>${detail(Y)}
-        <p class="muted" style="font-size:.85rem">Réalisé à date + objectifs des mois restants corrigés du taux de réalisation actuel${scope !== "ALL" && Y.rate ? " (" + nf0.format(Y.rate * 100) + " % de l'objectif)" : ""}. Personnel restant au coût moyen par jour constaté depuis le 1er septembre.</p></div>
+      <div class="card stack"><h3>Projection plancher de l'exercice (sept. 2026 → août 2027)*</h3>${detail(Y)}
+        <p class="muted" style="font-size:.85rem">Réalisé à date, puis chaque jour restant au réalisé N-1 du même jour${P.growthRest ? " " + signed(P.growthRest) : ""}. Brasschaat, sans vrai N-1, au rythme constaté depuis son ouverture. Frais fixes sur 12 mois.</p></div>
     </div>
 
     <div class="card stack">
-      <h3>Projection de l'exercice par magasin*</h3>
+      <h3>Projection de l'exercice par magasin* : plancher (reste = N-1) et objectif atteint</h3>
       <div class="tbl"><table>
-        <thead><tr><th>Magasin</th><th class="n">CA projeté</th><th class="n">vs objectif</th><th class="n">EBITDA*</th><th class="n">% CA</th><th class="n">Résultat avant impôt*</th></tr></thead>
-        <tbody>${yr.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${gapPill((o.rate - 1) * 100)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td></tr>`).join("")}
-        <tr class="total"><td>Groupe</td><td class="n">${eur(YT.real)}</td><td class="n"></td><td class="n">${resPill(YT.ebitda)}</td><td class="n">${pctS(YT.ebP)}</td><td class="n">${resPill(YT.res)}</td></tr></tbody>
+        <thead><tr><th>Magasin</th><th class="n">CA plancher</th><th class="n">EBITDA*</th><th class="n">Résultat*</th><th class="n">CA si objectif</th><th class="n">EBITDA*</th><th class="n">Résultat*</th></tr></thead>
+        <tbody>${yr.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${resPill(o.ebitda)}</td><td class="n">${resPill(o.res)}</td>${(q => `<td class="n">${eur(q.real)}</td><td class="n">${resPill(q.ebitda)}</td><td class="n">${resPill(q.res)}</td>`)(yo.find(z => z.s === o.s))}</tr>`).join("")}
+        <tr class="total"><td>Groupe</td><td class="n">${eur(YT.real)}</td><td class="n">${resPill(YT.ebitda)}</td><td class="n">${resPill(YT.res)}</td><td class="n">${eur(YOT.real)}</td><td class="n">${resPill(YOT.ebitda)}</td><td class="n">${resPill(YOT.res)}</td></tr></tbody>
       </table></div>
     </div>
 
@@ -734,24 +750,27 @@ function renderRent() {
 
     <details class="card stack">
       <summary><b>Hypothèses (modifiables)</b></summary>
-      <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:10px">
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
         <label>Marge brute (%) ${inp("_", "margin", P.margin)}</label>
-        <label>Provisions sur payroll (%) ${inp("_", "prov", P.prov)}</label>
+        <label>Personnel <select data-rp="_" data-f="staffMode" style="padding:6px 8px"><option value="pct"${P.staffMode === "pct" ? " selected" : ""}>% du CA</option><option value="hours"${P.staffMode === "hours" ? " selected" : ""}>heures du planning × coût horaire</option></select></label>
+        <label>Personnel (% du CA) ${inp("_", "staffPct", P.staffPct)}</label>
+        <label>Coût horaire (€/h) ${inp("_", "hourCost", P.hourCost)}</label>
+        <label>Plancher : reste de l'année vs N-1 (%) ${inp("_", "growthRest", P.growthRest)}</label>
       </div>
       <div class="tbl"><table>
-        <thead><tr><th>Magasin (€ par mois)</th><th class="n">Loyer</th><th class="n">Autres frais</th><th class="n">Amortissements</th><th class="n">Charges financières</th></tr></thead>
-        <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "other", c.other)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
+        <thead><tr><th>Magasin (€ par mois)</th><th class="n">Loyer</th><th class="n">Frais locaux</th><th class="n">Frais centraux</th><th class="n">Amortissements</th><th class="n">Charges financières</th></tr></thead>
+        <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "local", c.local)}</td><td class="n">${inp(s.code, "central", c.central)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
       </table></div>
-      <div class="row" style="gap:10px"><button id="rp-save" class="btn-primary">Recalculer</button><button id="rp-reset" class="link">Revenir aux valeurs des comptes</button></div>
-      <p class="muted" style="font-size:.85rem">Valeurs par défaut tirées des comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026) : loyers et charges locatives (610), autres frais = énergie et entretien, administration, rétribution de tiers et assurances, frais d'exploitation (611 à 614). Marge brute : 41,2 % sur l'exercice 2025-26 et 42 % sur juil.-sept. 2026 dans les comptes. Brasschaat n'a pas encore de frais dans les comptes : ses montants sont provisoires. Vos modifications restent sur cet appareil.</p>
+      <div class="row" style="gap:10px"><button id="rp-save" class="btn-primary">Recalculer</button><button id="rp-reset" class="link">Revenir aux valeurs par défaut</button></div>
+      <p class="muted" style="font-size:.85rem">Sources : comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026). Loyer = loyers et charges locatives (610) ; frais locaux = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ; frais centraux = rétribution de tiers et assurances (613, environ 20 000 € par mois pour le groupe), répartis à parts égales sur les 6 magasins. Personnel : 18 % du CA, objectif salarial de l'exercice. Brasschaat n'a pas encore de frais dans les comptes : loyer et amortissements provisoires. Vos modifications restent sur cet appareil.</p>
     </details>
 
-    <p class="muted" style="font-size:.85rem">* Estimatif : calculé à partir du CA réel, du coût payroll du planning et de la structure de coûts historique. Ce n'est pas une situation comptable ; la marge réelle varie selon le mix produits, les promotions et les variations de stock. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
+    <p class="muted" style="font-size:.85rem">* Estimatif : calculé à partir du CA réel, d'un coût salarial de ${P.staffMode === "hours" ? nf0.format(P.hourCost) + " €/h" : nf0.format(P.staffPct) + " % du CA"} et de la structure de coûts des comptes d'exploitation. Ce n'est pas une situation comptable ; la marge réelle varie selon le mix produits, les promotions et les variations de stock. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
   </div>`;
   bindCommon();
   document.querySelectorAll("[data-rp]").forEach(i => i.onclick = e => e.stopPropagation());
   $("#rp-save").onclick = () => {
-    document.querySelectorAll("[data-rp]").forEach(i => { const v = parseFloat(String(i.value).replace(",", ".")); if (isNaN(v)) return; if (i.dataset.rp === "_") RP[i.dataset.f] = v; else { RP.stores[i.dataset.rp][i.dataset.f] = v; if (i.dataset.f === "rent" || i.dataset.f === "other") delete RP.stores[i.dataset.rp].guess; } });
+    document.querySelectorAll("[data-rp]").forEach(i => { if (i.dataset.f === "staffMode") { RP.staffMode = i.value; return; } const v = parseFloat(String(i.value).replace(",", ".")); if (isNaN(v)) return; if (i.dataset.rp === "_") RP[i.dataset.f] = v; else { RP.stores[i.dataset.rp][i.dataset.f] = v; if (i.dataset.f === "rent" || i.dataset.f === "amort") delete RP.stores[i.dataset.rp].guess; } });
     saveRent(); render();
   };
   $("#rp-reset").onclick = () => { try { localStorage.removeItem(RENT_KEY); } catch (e) {} RP = null; render(); };
@@ -779,4 +798,64 @@ function signedLineChart(el, items, series, fmt, tipFor) {
   el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img">${g}${s}<line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--axis)" visibility="hidden"/>${xLabels(items, x, H, W)}<rect class="ov" x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/></svg>`;
   const cross = el.querySelector(".cross");
   hover(el, n, m.l, bw, tipFor, i => { if (i < 0) cross.setAttribute("visibility", "hidden"); else { cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible"); } });
+}
+
+/* ====================== onglet « Hypothèses » : d'où vient chaque chiffre ======================
+   À tenir à jour à chaque changement de calcul. */
+function renderHyp() {
+  const P = rentParams();
+  $("#hdr").textContent = "Données au " + frDay(lastDay);
+  const sec = (t, items) => `<div class="card stack"><h3>${t}</h3><div class="tbl"><table><tbody>${items.map(([k, v]) => `<tr><td style="width:28%;vertical-align:top;white-space:normal"><b>${k}</b></td><td style="white-space:normal;line-height:1.45">${v}</td></tr>`).join("")}</tbody></table></div></div>`;
+  const st = STORES.map(s => { const c = P.stores[s.code] || {}; return `${esc(s.name)} : loyer ${eur(c.rent)}, frais locaux ${eur(c.local)}, frais centraux ${eur(c.central)}, amortissements ${eur(c.amort)}, charges financières ${eur(c.fin)}${c.guess ? " (provisoire)" : ""}`; }).join("<br>");
+  $("#app").innerHTML = `
+  <div class="stack">
+    <div class="filters">${viewSeg()}</div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">Comment l'app calcule</p><h2>Hypothèses et sources</h2>
+      <p class="muted">Chaque chiffre de l'app, sa définition et sa source. Pour améliorer un calcul, donnez une nouvelle donnée ou corrigez une hypothèse ci-dessous.</p></div>
+    ${sec("Sources de données", [
+      ["Fichier de projection", "Google Sheet « Projection CA 2026-2027 v2 » (Drive, dossier PILOTAGE 2026/2027), un onglet par magasin, une ligne par jour du 1er sept. 2026 au 31 août 2027."],
+      ["Mise à jour", "Chaque matin vers 10 h, le CA, les tickets et les % de tickets nommés de la veille sont repris de Power BI (tâche planifiée sur le PC de Nicolas, Chrome ouvert et connecté à Power BI)."],
+      ["Heures et payroll", "Colonnes « Heures prestées » et « Coût payroll réel » du fichier, alimentées par le Planning Distripra."],
+      ["Comptes d'exploitation", "Comptes d'exploitation Distripra par magasin, envoyés par Dirk Timmermans : exercice complet au 30/06/2026 et situation au 30/09/2026. Base de la structure de coûts de l'onglet Rentabilité."],
+      ["Audits", "Google Sheet des audits (onglets Audits et Détail), lu pour l'onglet Analyses."]
+    ])}
+    ${sec("Chiffre d'affaires", [
+      ["CA réalisé", "Ventes du jour hors TVA, par magasin, issues de Power BI. Un jour sans vente (magasin fermé) reste vide."],
+      ["CA N-1 (référence)", "Colonne « CA réf. N-1 » : le réalisé hors TVA du même magasin, même jour de semaine, 52 semaines plus tôt. Vrai réalisé pour Université, Bascule, Stockel et Mechelen. Théorique pour Wemmel (ouvert le 20/02/2026, socle Bascule) et Brasschaat (ouvert le 19/10/2026)."],
+      ["Objectif", "Colonne « Objectif » : N-1 + 5 % (objectif de croissance de l'exercice, décidé le 04/12/2026). L'objectif d'un magasin ne compte qu'à partir de son premier jour de vente."],
+      ["Écart vs objectif", "(Réalisé − objectif) / objectif, sur les jours de la période. ✓ atteint, ⚠ jusqu'à −10 %, ✗ au-delà."],
+      ["Comparaison N-1", "Uniquement les jours où un réalisé est saisi, et uniquement sur les 4 magasins avec un vrai N-1."],
+      ["Atterrissage du mois", "Réalisé du mois + objectifs des jours restants × taux de réalisation du mois à date."]
+    ])}
+    ${sec("Tickets et productivité", [
+      ["Tickets, ticket moyen", "Nombre de tickets Power BI ; ticket moyen = CA des jours avec tickets / nombre de tickets."],
+      ["Tickets nommés, 1er nommé", "% de tickets avec un client identifié, et % de premiers achats identifiés, moyenne pondérée par le nombre de tickets."],
+      ["Payroll / CA", "Coût payroll du planning / CA réalisé de la période."],
+      ["CA par heure", "CA réalisé / heures prestées du planning."]
+    ])}
+    ${sec("Rentabilité* (estimatif)", [
+      ["Principe", "Un compte de résultat estimé par magasin, recalculé pour la période choisie : CA réel × structure de coûts. Ce n'est pas une situation comptable."],
+      ["Marge brute", nf0.format(P.margin) + " % du CA. Source : comptes d'exploitation (41,2 % sur 2025-26, 42 % sur juil.-sept. 2026, variations de stock comprises)."],
+      ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison, les comptes 2025-26 montrent environ 10 à 12 % du CA en frais de personnel (comptes 620 à 629)."],
+      ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],
+      ["Frais locaux", "Énergie et entretien, administration, frais d'exploitation (611, 612, 614) de chaque magasin, moyenne 2025-26."],
+      ["Frais centraux", "Rétribution de tiers et assurances (613) : environ 20 000 € par mois pour le groupe, répartis à parts égales sur les 6 magasins."],
+      ["EBITDA", "Marge brute − personnel − loyer − frais locaux − frais centraux."],
+      ["Résultat avant impôt", "EBITDA − amortissements (63) − charges financières, montants mensuels des comptes."],
+      ["Point mort", "CA qu'il aurait fallu sur la période pour un résultat avant impôt nul."],
+      ["Projection plancher", "Le réalisé à date est conservé tel quel. Chaque jour restant jusqu'au 31 août 2027 est compté au réalisé N-1 du même jour" + (P.growthRest ? " " + signed(P.growthRest) : "") + ". Brasschaat, sans vrai N-1, suit son rythme réel depuis l'ouverture rapporté à sa référence théorique."],
+      ["Projection si objectif atteint", "Même chose, mais chaque jour restant est compté à son objectif (N-1 + 5 %)."],
+      ["Frais par jour", "Les frais fixes comptent chaque jour calendrier, magasin ouvert ou fermé, à partir de l'ouverture du magasin : les mois creux pèsent donc lourd et décembre compense."],
+      ["Montants actuels par magasin (€/mois)", st],
+      ["Modifier", "Bloc « Hypothèses (modifiables) » en bas de l'onglet Rentabilité. Les modifications restent sur l'appareil qui les fait."]
+    ])}
+    ${sec("À compléter pour fiabiliser", [
+      ["Brasschaat", "Loyer réel, montant des aménagements (amortissements) et charges financières : valeurs provisoires aujourd'hui."],
+      ["Frais centraux (613)", "Détail de ce que contient ce compte (honoraires de gestion, comptable, assurances, autre personnel ?) pour éviter de compter deux fois du personnel."],
+      ["Marge par magasin", "Marge réelle par magasin si disponible (aujourd'hui un taux unique pour tous)."],
+      ["Nouvelles situations comptables", "À chaque situation de Dirk, mettre à jour les montants mensuels et la marge."]
+    ])}
+    <p class="muted" style="font-size:.85rem"><a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
+  </div>`;
+  bindCommon();
 }

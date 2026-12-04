@@ -169,7 +169,7 @@ async function load(pin) {
   } catch (e) { try { sessionStorage.removeItem(PIN_KEY); } catch (x) {} loginView(e.message); }
 }
 
-const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button></div>`;
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button><button data-v="rent" aria-pressed="${view === "rent"}">Rentabilité*</button></div>`;
 function bindCommon() {
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; if (view === "hist" && scope !== "ALL" && !HIST.includes(scope)) scope = "ALL"; render(); });
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
@@ -180,6 +180,7 @@ function bindCommon() {
 function render() {
   if (view === "hist") return renderHist();
   if (view === "ana") return renderAna();
+  if (view === "rent") return renderRent();
   const [from, to] = range(), sel = inScope(), A = agg(sel, from, to);
   const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
   const perName = PERIODS.find(p => p[0] === period)[1];
@@ -582,4 +583,200 @@ function renderAna() {
   bindCommon();
   barChart($("#a1"), WP.filter(w => w.n), w => w.perH || 0, null, v => nf0.format(v) + " €",
     i => { const w = WP.filter(x => x.n)[i]; return `<b style="text-transform:capitalize">${w.title}</b><br>CA par heure : <b>${w.perH == null ? "—" : nf0.format(w.perH) + " €"}</b><br>CA moyen : ${eur(w.avg)}<br>${w.n} jours ouverts`; }, scope === "ALL" ? "var(--s1)" : sel[0].color);
+}
+
+/* ====================== onglet « Rentabilité* » : P&L estimé par magasin ======================
+   Estimatif. Méthode :
+   - marge brute = CA réalisé HTVA × taux de marge (42 % : marge réelle des comptes d'exploitation 2025-26 et juil.-sept. 2026) ;
+   - personnel = coût payroll réel du planning (colonne M du fichier) + provisions (pécule de vacances, prime de fin d'année) ;
+   - loyer et autres frais (énergie, administration, rétribution de tiers et assurances, frais d'exploitation) = montants annuels
+     des comptes d'exploitation de Dirk, répartis par jour calendrier à partir de l'ouverture du magasin ;
+   - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
+   Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
+   moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
+const RENT_KEY = "neuhaus-rent-params-v1";
+const RENT_DEF = {
+  margin: 42, prov: 10,
+  // montants mensuels (€) — sources : comptes d'exploitation Distripra au 30/06/2026 (exercice complet) et au 30/09/2026
+  stores: {
+    ELSENE:     { rent: 5104, other: 4964, amort: 2077, fin: 681 },
+    BASCULE:    { rent: 2292, other: 4792, amort: 778,  fin: 550 },
+    STOCKEL:    { rent: 3747, other: 4949, amort: 1124, fin: 534 },
+    MECHELEN:   { rent: 3600, other: 4836, amort: 1495, fin: 522 },
+    WEMMEL:     { rent: 3238, other: 4900, amort: 150,  fin: 572 },
+    BRASSCHAAT: { rent: 3000, other: 4900, amort: 0,    fin: 0, guess: true }
+  }
+};
+const FY_END = "2027-08-31";
+let RP = null;
+function rentParams() {
+  if (RP) return RP;
+  RP = JSON.parse(JSON.stringify(RENT_DEF));
+  try { const v = JSON.parse(localStorage.getItem(RENT_KEY) || "null"); if (v) { RP.margin = v.margin ?? RP.margin; RP.prov = v.prov ?? RP.prov; Object.keys(v.stores || {}).forEach(k => { if (RP.stores[k]) Object.assign(RP.stores[k], v.stores[k]); }); } } catch (e) {}
+  return RP;
+}
+const saveRent = () => { try { localStorage.setItem(RENT_KEY, JSON.stringify(RP)); } catch (e) {} };
+const perDay = m => m * 12 / 365;
+
+/* P&L d'un magasin sur [from, to] */
+function pnl(s, from, to) {
+  const P = rentParams(), c = P.stores[s.code] || { rent: 0, other: 0, amort: 0, fin: 0 };
+  const o = { s, real: 0, pay: 0, days: 0, cal: 0 };
+  if (!s.open) return null;
+  const f = from < s.open ? s.open : from, t = to < lastDay ? to : lastDay;
+  for (let d = f; d <= t; d = addDays(d, 1)) { o.cal++; const x = s.days.get(d); if (x) { o.real += x.real || 0; o.pay += x.pay || 0; if (x.real) o.days++; } }
+  return finishPnl(o, c, P);
+}
+function finishPnl(o, c, P) {
+  o.gm = o.real * P.margin / 100;
+  o.staff = o.pay * (1 + P.prov / 100);
+  o.rent = perDay(c.rent) * o.cal; o.other = perDay(c.other) * o.cal;
+  o.ebitda = o.gm - o.staff - o.rent - o.other;
+  o.below = (perDay(c.amort) + perDay(c.fin)) * o.cal;
+  o.res = o.ebitda - o.below;
+  o.ebP = o.real ? o.ebitda / o.real * 100 : null; o.resP = o.real ? o.res / o.real * 100 : null;
+  o.be = P.margin ? (o.staff + o.rent + o.other + o.below) / (P.margin / 100) : null;   // CA qui aurait donné un résultat nul
+  return o;
+}
+const sumPnl = L => { const t = { s: null, real: 0, gm: 0, staff: 0, rent: 0, other: 0, ebitda: 0, below: 0, res: 0, be: 0 }; L.forEach(o => ["real", "gm", "staff", "rent", "other", "ebitda", "below", "res", "be"].forEach(k => t[k] += o[k] || 0)); t.ebP = t.real ? t.ebitda / t.real * 100 : null; t.resP = t.real ? t.res / t.real * 100 : null; return t; };
+
+/* projection sur l'exercice complet (1er sept. → 31 août) */
+function pnlYear(s) {
+  if (!s.open) return null;
+  const P = rentParams(), c = P.stores[s.code] || { rent: 0, other: 0, amort: 0, fin: 0 };
+  const td = pnl(s, firstDay, lastDay);
+  let obj = 0, objRest = 0, calRest = 0;
+  for (let d = s.open; d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (x) obj += x.obj || 0; }
+  for (let d = addDays(lastDay, 1); d <= FY_END; d = addDays(d, 1)) { calRest++; const x = s.days.get(d); if (x) objRest += x.obj || 0; }
+  const rate = obj ? td.real / obj : 1, payDay = td.cal ? td.pay / td.cal : 0;
+  const o = { s, real: td.real + objRest * rate, pay: td.pay + payDay * calRest, cal: td.cal + calRest, rate };
+  return finishPnl(o, c, P);
+}
+
+const money = v => v == null || isNaN(v) ? "—" : (v < 0 ? "−" : "") + nf0.format(Math.abs(v)) + " €";
+const resPill = v => v == null || isNaN(v) ? '<span class="cell na">—</span>' : `<span class="cell ${v >= 0 ? "ok" : "bad"}">${v >= 0 ? "+" : "−"}${nf0.format(Math.abs(v))} €</span>`;
+const pctS = v => v == null || isNaN(v) ? "—" : (v < 0 ? "−" : "") + nf1.format(Math.abs(v)) + " %";
+
+function renderRent() {
+  const P = rentParams(), [from, to] = range(), sel = inScope();
+  const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
+  const perName = PERIODS.find(p => p[0] === period)[1];
+  $("#hdr").textContent = "Données au " + frDay(lastDay);
+  const rows = STORES.map(s => pnl(s, from, to)).filter(o => o && o.cal), T = sumPnl(rows);
+  const A = scope === "ALL" ? T : (rows.find(o => o.s.code === scope) || sumPnl([]));
+  const yr = STORES.map(pnlYear).filter(Boolean), YT = sumPnl(yr), Y = scope === "ALL" ? YT : (yr.find(o => o.s.code === scope) || sumPnl([]));
+  // cumul hebdomadaire de l'EBITDA estimé depuis le 1er septembre, par magasin
+  const WKS = []; for (let w = monday(firstDay); w <= lastDay; w = addDays(w, 7)) WKS.push(w);
+  const CW = WKS.map(w => { const e = addDays(w, 6) > lastDay ? lastDay : addDays(w, 6); return { label: "S" + weekNo(w), title: "Cumul au " + frDay(e), e }; });
+  const cumSeries = (scope === "ALL" ? STORES : sel).filter(s => s.open).map(s => ({ name: s.name, color: s.color, vals: CW.map(c => c.e < s.open ? null : pnl(s, firstDay, c.e).ebitda) }));
+  const cumPos = cumSeries.flatMap(x => x.vals).filter(v => v != null);
+  const line = (label, v, pctv, strong) => `<tr${strong ? ' class="total"' : ""}><td>${label}</td><td class="n">${money(v)}</td><td class="n">${pctv == null ? "" : pctS(pctv)}</td></tr>`;
+  const detail = o => `<div class="tbl"><table><tbody>
+      ${line("CA réalisé HTVA", o.real, null)}
+      ${line("Marge brute (" + nf0.format(P.margin) + " %)", o.gm, null)}
+      ${line("Personnel (planning + " + nf0.format(P.prov) + " % provisions)", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
+      ${line("Loyer et charges locatives", -o.rent, o.real ? -o.rent / o.real * 100 : null)}
+      ${line("Énergie, administration, tiers, assurances, divers", -o.other, o.real ? -o.other / o.real * 100 : null)}
+      ${line("<b>EBITDA estimé</b>", o.ebitda, o.ebP, true)}
+      ${line("Amortissements et charges financières", -o.below, null)}
+      ${line("<b>Résultat avant impôt estimé</b>", o.res, o.resP, true)}
+    </tbody></table></div>`;
+  const inp = (k, f, v) => `<input type="number" inputmode="decimal" step="1" data-rp="${k}" data-f="${f}" value="${v}" style="padding:6px 8px;text-align:right;min-width:80px">`;
+
+  $("#app").innerHTML = `
+  <div class="stack">
+    <div class="filters">
+      ${viewSeg()}
+      <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Magasin"><button data-s="ALL" aria-pressed="${scope === "ALL"}">Groupe</button>${STORES.map(s => `<button data-s="${s.code}" aria-pressed="${scope === s.code}">${esc(s.name)}</button>`).join("")}</div>
+    </div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">Rentabilité estimée* · ${esc(perName)} · du ${frDay(from)} au ${frDay(to)}</p><h2>${esc(scopeName)}</h2></div>
+
+    <div class="kpis">
+      <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="muted" style="font-size:.85rem">marge brute ${eur(A.gm)}</span></div>
+      <div class="card kpi"><span class="eyebrow">EBITDA estimé*</span><b>${money(A.ebitda)}</b><span class="muted" style="font-size:.85rem">${pctS(A.ebP)} du CA</span></div>
+      <div class="card kpi"><span class="eyebrow">Résultat avant impôt*</span><b>${money(A.res)}</b><span class="muted" style="font-size:.85rem">${pctS(A.resP)} du CA</span></div>
+      <div class="card kpi"><span class="eyebrow">CA du point mort</span><b>${eur(A.be)}</b><span class="muted" style="font-size:.85rem">${A.be ? (A.real >= A.be ? "dépassé de " + eur(A.real - A.be) : "manque " + eur(A.be - A.real)) : ""}</span></div>
+      <div class="card kpi"><span class="eyebrow">Projection exercice*</span><b>${money(Y.res)}</b><span class="muted" style="font-size:.85rem">au 31 août 2027 · CA ${eur(Y.real)}</span></div>
+    </div>
+
+    <div class="card stack">
+      <h3>Par magasin : ${esc(perName.toLowerCase())}</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Magasin</th><th class="n">CA</th><th class="n">Marge brute</th><th class="n">Personnel</th><th class="n">Loyer</th><th class="n">Autres frais</th><th class="n">EBITDA*</th><th class="n">% CA</th><th class="n">Résultat*</th><th class="n">Point mort</th></tr></thead>
+        <tbody>${rows.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}${P.stores[o.s.code] && P.stores[o.s.code].guess ? ' <span class="muted" title="Frais fixes à confirmer">(?)</span>' : ""}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${eur(o.gm)}</td><td class="n">${money(-o.staff)}</td><td class="n">${money(-o.rent)}</td><td class="n">${money(-o.other)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td><td class="n">${eur(o.be)}</td></tr>`).join("")}
+        <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.gm)}</td><td class="n">${money(-T.staff)}</td><td class="n">${money(-T.rent)}</td><td class="n">${money(-T.other)}</td><td class="n">${resPill(T.ebitda)}</td><td class="n">${pctS(T.ebP)}</td><td class="n">${resPill(T.res)}</td><td class="n">${eur(T.be)}</td></tr></tbody>
+      </table></div>
+      <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé.</p>
+    </div>
+
+    <div class="charts2">
+      <div class="card stack"><h3>Compte de résultat estimé* : ${esc(perName.toLowerCase())}</h3>${detail(A)}</div>
+      <div class="card stack"><h3>Projection sur l'exercice (sept. 2026 → août 2027)*</h3>${detail(Y)}
+        <p class="muted" style="font-size:.85rem">Réalisé à date + objectifs des mois restants corrigés du taux de réalisation actuel${scope !== "ALL" && Y.rate ? " (" + nf0.format(Y.rate * 100) + " % de l'objectif)" : ""}. Personnel restant au coût moyen par jour constaté depuis le 1er septembre.</p></div>
+    </div>
+
+    <div class="card stack">
+      <h3>Projection de l'exercice par magasin*</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Magasin</th><th class="n">CA projeté</th><th class="n">vs objectif</th><th class="n">EBITDA*</th><th class="n">% CA</th><th class="n">Résultat avant impôt*</th></tr></thead>
+        <tbody>${yr.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${gapPill((o.rate - 1) * 100)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td></tr>`).join("")}
+        <tr class="total"><td>Groupe</td><td class="n">${eur(YT.real)}</td><td class="n"></td><td class="n">${resPill(YT.ebitda)}</td><td class="n">${pctS(YT.ebP)}</td><td class="n">${resPill(YT.res)}</td></tr></tbody>
+      </table></div>
+    </div>
+
+    <div class="card stack">
+      <div class="row" style="justify-content:space-between"><h3>EBITDA estimé cumulé depuis le 1er septembre*</h3>
+        <div class="legend">${cumSeries.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("")}</div></div>
+      <div class="chart" id="r1"></div>
+      <p class="muted" style="font-size:.85rem">Fin de semaine par fin de semaine. La courbe remonte dans les périodes fortes (Saint-Nicolas, Noël, Pâques) et redescend dans les creux : c'est le cumul qui dit si un magasin gagne de l'argent. ${cumPos.some(v => v < 0) ? "Sous zéro : le magasin n'a pas encore couvert ses frais depuis septembre." : ""}</p>
+    </div>
+
+    <details class="card stack">
+      <summary><b>Hypothèses (modifiables)</b></summary>
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:10px">
+        <label>Marge brute (%) ${inp("_", "margin", P.margin)}</label>
+        <label>Provisions sur payroll (%) ${inp("_", "prov", P.prov)}</label>
+      </div>
+      <div class="tbl"><table>
+        <thead><tr><th>Magasin (€ par mois)</th><th class="n">Loyer</th><th class="n">Autres frais</th><th class="n">Amortissements</th><th class="n">Charges financières</th></tr></thead>
+        <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "other", c.other)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
+      </table></div>
+      <div class="row" style="gap:10px"><button id="rp-save" class="btn-primary">Recalculer</button><button id="rp-reset" class="link">Revenir aux valeurs des comptes</button></div>
+      <p class="muted" style="font-size:.85rem">Valeurs par défaut tirées des comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026) : loyers et charges locatives (610), autres frais = énergie et entretien, administration, rétribution de tiers et assurances, frais d'exploitation (611 à 614). Marge brute : 41,2 % sur l'exercice 2025-26 et 42 % sur juil.-sept. 2026 dans les comptes. Brasschaat n'a pas encore de frais dans les comptes : ses montants sont provisoires. Vos modifications restent sur cet appareil.</p>
+    </details>
+
+    <p class="muted" style="font-size:.85rem">* Estimatif : calculé à partir du CA réel, du coût payroll du planning et de la structure de coûts historique. Ce n'est pas une situation comptable ; la marge réelle varie selon le mix produits, les promotions et les variations de stock. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
+  </div>`;
+  bindCommon();
+  document.querySelectorAll("[data-rp]").forEach(i => i.onclick = e => e.stopPropagation());
+  $("#rp-save").onclick = () => {
+    document.querySelectorAll("[data-rp]").forEach(i => { const v = parseFloat(String(i.value).replace(",", ".")); if (isNaN(v)) return; if (i.dataset.rp === "_") RP[i.dataset.f] = v; else { RP.stores[i.dataset.rp][i.dataset.f] = v; if (i.dataset.f === "rent" || i.dataset.f === "other") delete RP.stores[i.dataset.rp].guess; } });
+    saveRent(); render();
+  };
+  $("#rp-reset").onclick = () => { try { localStorage.removeItem(RENT_KEY); } catch (e) {} RP = null; render(); };
+  const k = v => (v < 0 ? "−" : "") + (Math.abs(v) >= 1000 ? new Intl.NumberFormat("fr-BE", { maximumFractionDigits: 1 }).format(Math.abs(v) / 1000) + " k" : nf0.format(Math.abs(v)));
+  signedLineChart($("#r1"), CW, cumSeries, k, i => `<b>${esc(CW[i].title)}</b><br>` + cumSeries.map(x => ({ x, v: x.vals[i] })).filter(o => o.v != null).sort((a, b) => b.v - a.v).map(o => `<i style="background:${o.x.color}"></i>${esc(o.x.name)} : <b>${money(o.v)}</b>`).join("<br>"));
+}
+
+/* lignes avec axe passant par zéro (valeurs négatives possibles) */
+function signedLineChart(el, items, series, fmt, tipFor) {
+  if (!el) return;
+  const all = series.flatMap(s => s.vals).filter(v => v != null && !isNaN(v));
+  const hi = niceMax(Math.max(...all, 1)), lo = -niceMax(Math.max(-Math.min(...all, 0), 0) || 0) || 0;
+  const W = Math.max(el.clientWidth, 280), H = 280, m = { l: 56, r: 12, t: 10, b: 24 }, n = items.length, bw = (W - m.l - m.r) / n;
+  const y = v => m.t + (H - m.t - m.b) * (hi - v) / (hi - lo || 1), x = i => m.l + bw * (i + .5);
+  let g = "";
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`; }
+  if (lo < 0) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)" stroke-width="1.5"/>`;
+  let s = "";
+  series.forEach(se => {
+    let d = "", pen = false;
+    se.vals.forEach((v, i) => { if (v == null || isNaN(v)) { pen = false; return; } d += (pen ? "L" : "M") + x(i) + "," + y(v); pen = true; });
+    s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const li = se.vals.length - 1; if (se.vals[li] != null) s += `<circle cx="${x(li)}" cy="${y(se.vals[li])}" r="4" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`;
+  });
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img">${g}${s}<line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--axis)" visibility="hidden"/>${xLabels(items, x, H, W)}<rect class="ov" x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/></svg>`;
+  const cross = el.querySelector(".cross");
+  hover(el, n, m.l, bw, tipFor, i => { if (i < 0) cross.setAttribute("visibility", "hidden"); else { cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible"); } });
 }

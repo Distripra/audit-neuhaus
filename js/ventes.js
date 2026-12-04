@@ -24,7 +24,7 @@ const HIST = ["ELSENE", "BASCULE", "STOCKEL", "MECHELEN"];   // magasins avec un
 function prepare(res) {
   STORES = res.stores.map((s, i) => {
     const days = new Map();
-    s.rows.forEach(r => days.set(r[0], { d: r[0], ref: r[1], obj: r[2], real: r[3], h: r[4], pay: r[5], tk: r[6], named: r[7], first: r[8] }));
+    s.rows.forEach(r => days.set(r[0], { d: r[0], ref: r[1], obj: r[2], real: r[3], h: r[4], pay: r[5], tk: r[6], named: r[7], first: r[8], tk1: r[9] == null ? null : r[9] }));
     const done = s.rows.filter(r => r[3] != null).map(r => r[0]);
     return { code: s.code, name: s.name, color: SERIES[i % SERIES.length], days, open: done[0] || null, last: done[done.length - 1] || null };
   });
@@ -183,7 +183,8 @@ function render() {
   const perName = PERIODS.find(p => p[0] === period)[1];
   $("#hdr").textContent = "Données au " + frDay(lastDay);
   // comparaison du CA : réalisé N-1 (mêmes jours l'an dernier), uniquement sur les magasins qui ont un historique
-  const selH = sel.filter(s => HIST.includes(s.code)), N1 = aggH(selH, from, to);
+  const selH = sel.filter(s => HIST.includes(s.code)), N1 = aggH(selH, from, to), T1 = aggT(selH, from, to);
+  const n1Line = v => v == null ? "" : `<span class="delta">${delta(v)} <span class="muted" style="font-weight:400">${n1Label}</span></span>`;
   const n1Label = scope === "ALL" ? "vs N-1 (4 magasins)" : selH.length ? "vs N-1" : "pas de N-1 pour ce magasin";
   const rows = STORES.map(s => ({ s, a: agg([s], from, to) }));
   const T = agg(STORES, from, to);
@@ -206,8 +207,8 @@ function render() {
     <div class="kpis">
       <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="delta">${delta(N1.pct)} <span class="muted" style="font-weight:400">${n1Label}</span></span></div>
       <div class="card kpi"><span class="eyebrow">Écart vs objectif</span><b>${A.gap == null ? "—" : (A.gap >= 0 ? "+" : "−") + nf1.format(Math.abs(A.gap)) + " %"}</b><span class="delta">${delta(A.obj ? A.real - A.obj : null, "€").replace(/(\d),\d /, "$1 ")} <span class="muted" style="font-weight:400">objectif ${eur(A.obj)}</span></span></div>
-      <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b></div>
-      <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b></div>
+      <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b>${n1Line(T1.tkPct)}</div>
+      <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b>${n1Line(T1.atvPct)}</div>
       <div class="card kpi"><span class="eyebrow">Tickets nommés</span><b>${pc(A.namedP)}</b><span class="muted" style="font-size:.85rem">dont 1er nommé ${pc(A.firstP)}</span></div>
     </div>
 
@@ -269,6 +270,14 @@ function aggH(stores, from, to) {
   const a = { r26: 0, r25: 0, days: 0 };
   stores.forEach(s => { for (let d = from; d <= to && d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (!x || !x.real) continue; a.r26 += x.real; a.r25 += x.ref || 0; a.days++; } });
   a.diff = a.r26 - a.r25; a.pct = a.r25 ? a.diff / a.r25 * 100 : null;
+  return a;
+}
+/* Tickets et ticket moyen contre N-1 : uniquement les jours où les tickets des deux années sont connus (colonne « Nb tickets N-1 »). */
+function aggT(stores, from, to) {
+  const a = { t26: 0, t25: 0, r26: 0, r25: 0 };
+  stores.forEach(s => { for (let d = from; d <= to && d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (!x || !x.tk || !x.tk1 || !x.real || !x.ref) continue; a.t26 += x.tk; a.t25 += x.tk1; a.r26 += x.real; a.r25 += x.ref; } });
+  a.tkPct = a.t25 ? (a.t26 - a.t25) / a.t25 * 100 : null;
+  a.atvPct = a.t25 && a.t26 && a.r25 ? ((a.r26 / a.t26) / (a.r25 / a.t25) - 1) * 100 : null;
   return a;
 }
 const signed = v => v == null || isNaN(v) ? "—" : (v >= 0 ? "+" : "−") + nf1.format(Math.abs(v)) + " %";

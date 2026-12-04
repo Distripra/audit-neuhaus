@@ -595,7 +595,7 @@ function renderAna() {
    - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
    Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
    moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
-const RENT_KEY = "neuhaus-rent-params-v4";
+const RENT_KEY = "neuhaus-rent-params-v5";
 const RENT_DEF = {
   margin: 46,            // % — choix de Nicolas (04/12/2026) ; les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026
   staffMode: "pct",      // "pct" : personnel = % du CA ; "hours" : heures du planning × coût horaire
@@ -606,12 +606,12 @@ const RENT_DEF = {
   // central = quote-part des frais centraux « rétribution de tiers et assurances » (613, ~22 000 €/mois de juil. à oct. 2026, répartis sur 6 magasins)
   // amortissements = dotation d'octobre 2026 ; charges financières = moyenne juil.-oct. 2026 (situation au 31/10/2026)
   stores: {
-    ELSENE:     { rent: 5104, local: 1059, central: 3667, amort: 2693, fin: 694 },
-    BASCULE:    { rent: 2292, local: 888,  central: 3667, amort: 956,  fin: 628 },
-    STOCKEL:    { rent: 3747, local: 1044, central: 3667, amort: 1383, fin: 642 },
-    MECHELEN:   { rent: 3600, local: 931,  central: 3667, amort: 2271, fin: 698 },
-    WEMMEL:     { rent: 3238, local: 782,  central: 3667, amort: 267,  fin: 600 },
-    BRASSCHAAT: { rent: 3000, local: 800,  central: 3667, amort: 1656, fin: 0, guess: true }
+    ELSENE:     { rent: 5104, local: 1059, mgmt: 3333, central: 334, amort: 2693, fin: 694 },
+    BASCULE:    { rent: 2292, local: 888,  mgmt: 3333, central: 334, amort: 956,  fin: 628 },
+    STOCKEL:    { rent: 3747, local: 1044, mgmt: 3333, central: 334, amort: 1383, fin: 642 },
+    MECHELEN:   { rent: 3600, local: 931,  mgmt: 3333, central: 334, amort: 2271, fin: 698 },
+    WEMMEL:     { rent: 3238, local: 782,  mgmt: 3333, central: 334, amort: 267,  fin: 600 },
+    BRASSCHAAT: { rent: 3000, local: 800,  mgmt: 3333, central: 334, amort: 1656, fin: 0, guess: true }
   }
 };
 const FY_END = "2027-08-31";
@@ -624,7 +624,7 @@ function rentParams() {
 }
 const saveRent = () => { try { localStorage.setItem(RENT_KEY, JSON.stringify(RP)); } catch (e) {} };
 const perDay = m => m * 12 / 365;
-const NOC = { rent: 0, local: 0, central: 0, amort: 0, fin: 0 };
+const NOC = { rent: 0, local: 0, mgmt: 0, central: 0, amort: 0, fin: 0 };
 
 /* P&L d'un magasin sur [from, to] (réalisé) */
 function pnl(s, from, to) {
@@ -638,17 +638,17 @@ function finishPnl(o) {
   const P = rentParams(), c = P.stores[o.s.code] || NOC;
   o.gm = o.real * P.margin / 100;
   o.staff = P.staffMode === "hours" && o.h != null ? o.h * P.hourCost : o.real * P.staffPct / 100;
-  o.rent = perDay(c.rent) * o.cal; o.other = perDay((c.local || 0) + (c.central || 0)) * o.cal;
-  o.ebitda = o.gm - o.staff - o.rent - o.other;
+  o.rent = perDay(c.rent) * o.cal; o.other = perDay((c.local || 0) + (c.central || 0)) * o.cal; o.mgmt = perDay(c.mgmt || 0) * o.cal;
+  o.ebitda = o.gm - o.staff - o.rent - o.other - o.mgmt;
   o.below = (perDay(c.amort) + perDay(c.fin)) * o.cal;
   o.res = o.ebitda - o.below;
   o.ebP = o.real ? o.ebitda / o.real * 100 : null; o.resP = o.real ? o.res / o.real * 100 : null;
   // point mort : CA pour un résultat nul (le personnel suit le CA en mode %)
   const varP = P.margin / 100 - (P.staffMode === "hours" ? 0 : P.staffPct / 100);
-  o.be = varP > 0 ? (o.rent + o.other + o.below + (P.staffMode === "hours" ? o.staff : 0)) / varP : null;
+  o.be = varP > 0 ? (o.rent + o.other + o.mgmt + o.below + (P.staffMode === "hours" ? o.staff : 0)) / varP : null;
   return o;
 }
-const sumPnl = L => { const t = { s: null, real: 0, ref: 0, gm: 0, staff: 0, rent: 0, other: 0, ebitda: 0, below: 0, res: 0, be: 0 }; L.forEach(o => ["real", "ref", "gm", "staff", "rent", "other", "ebitda", "below", "res", "be"].forEach(k => t[k] += o[k] || 0)); t.ebP = t.real ? t.ebitda / t.real * 100 : null; t.resP = t.real ? t.res / t.real * 100 : null; t.vsRef = t.ref ? (t.real - t.ref) / t.ref * 100 : null; return t; };
+const sumPnl = L => { const t = { s: null, real: 0, ref: 0, gm: 0, staff: 0, rent: 0, other: 0, mgmt: 0, ebitda: 0, below: 0, res: 0, be: 0 }; L.forEach(o => ["real", "ref", "gm", "staff", "rent", "other", "mgmt", "ebitda", "below", "res", "be"].forEach(k => t[k] += o[k] || 0)); t.ebP = t.real ? t.ebitda / t.real * 100 : null; t.resP = t.real ? t.res / t.real * 100 : null; t.vsRef = t.ref ? (t.real - t.ref) / t.ref * 100 : null; return t; };
 
 /* Projection de l'exercice (1er sept. → 31 août) :
    réalisé à date (les faits), puis pour chaque jour restant :
@@ -693,7 +693,8 @@ function renderRent() {
       ${line("Marge brute (" + nf0.format(P.margin) + " %)", o.gm, null)}
       ${line(P.staffMode === "hours" ? "Personnel (heures du planning × " + nf0.format(P.hourCost) + " €/h)" : "Personnel (" + nf0.format(P.staffPct) + " % du CA)", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
       ${line("Loyer et charges locatives", -o.rent, o.real ? -o.rent / o.real * 100 : null)}
-      ${line("Énergie, administration, frais centraux et assurances", -o.other, o.real ? -o.other / o.real * 100 : null)}
+      ${line("Énergie, entretien, administration, assurances, divers", -o.other, o.real ? -o.other / o.real * 100 : null)}
+      ${line("Management (Nicolas et Christophe)", -o.mgmt, o.real ? -o.mgmt / o.real * 100 : null)}
       ${line("<b>EBITDA estimé</b>", o.ebitda, o.ebP, true)}
       ${line("Amortissements et charges financières", -o.below, null)}
       ${line("<b>Résultat avant impôt estimé</b>", o.res, o.resP, true)}
@@ -720,9 +721,9 @@ function renderRent() {
     <div class="card stack">
       <h3>Par magasin : ${esc(perName.toLowerCase())}</h3>
       <div class="tbl"><table>
-        <thead><tr><th>Magasin</th><th class="n">CA</th><th class="n">Marge brute</th><th class="n">Personnel</th><th class="n">Loyer</th><th class="n">Autres frais</th><th class="n">EBITDA*</th><th class="n">% CA</th><th class="n">Résultat*</th><th class="n">Point mort</th></tr></thead>
-        <tbody>${rows.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}${P.stores[o.s.code] && P.stores[o.s.code].guess ? ' <span class="muted" title="Frais fixes à confirmer">(?)</span>' : ""}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${eur(o.gm)}</td><td class="n">${money(-o.staff)}</td><td class="n">${money(-o.rent)}</td><td class="n">${money(-o.other)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td><td class="n">${eur(o.be)}</td></tr>`).join("")}
-        <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.gm)}</td><td class="n">${money(-T.staff)}</td><td class="n">${money(-T.rent)}</td><td class="n">${money(-T.other)}</td><td class="n">${resPill(T.ebitda)}</td><td class="n">${pctS(T.ebP)}</td><td class="n">${resPill(T.res)}</td><td class="n">${eur(T.be)}</td></tr></tbody>
+        <thead><tr><th>Magasin</th><th class="n">CA</th><th class="n">Marge brute</th><th class="n">Personnel</th><th class="n">Loyer</th><th class="n">Autres frais</th><th class="n">Management</th><th class="n">EBITDA*</th><th class="n">% CA</th><th class="n">Résultat*</th><th class="n">Point mort</th></tr></thead>
+        <tbody>${rows.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}${P.stores[o.s.code] && P.stores[o.s.code].guess ? ' <span class="muted" title="Frais fixes à confirmer">(?)</span>' : ""}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${eur(o.gm)}</td><td class="n">${money(-o.staff)}</td><td class="n">${money(-o.rent)}</td><td class="n">${money(-o.other)}</td><td class="n">${money(-o.mgmt)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td><td class="n">${eur(o.be)}</td></tr>`).join("")}
+        <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.gm)}</td><td class="n">${money(-T.staff)}</td><td class="n">${money(-T.rent)}</td><td class="n">${money(-T.other)}</td><td class="n">${money(-T.mgmt)}</td><td class="n">${resPill(T.ebitda)}</td><td class="n">${pctS(T.ebP)}</td><td class="n">${resPill(T.res)}</td><td class="n">${eur(T.be)}</td></tr></tbody>
       </table></div>
       <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé ; le personnel suit le CA.</p>
     </div>
@@ -759,11 +760,11 @@ function renderRent() {
         <label>Plancher : reste de l'année vs N-1 (%) ${inp("_", "growthRest", P.growthRest)}</label>
       </div>
       <div class="tbl"><table>
-        <thead><tr><th>Magasin (€ par mois)</th><th class="n">Loyer</th><th class="n">Frais locaux</th><th class="n">Frais centraux</th><th class="n">Amortissements</th><th class="n">Charges financières</th></tr></thead>
-        <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "local", c.local)}</td><td class="n">${inp(s.code, "central", c.central)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
+        <thead><tr><th>Magasin (€ par mois)</th><th class="n">Loyer</th><th class="n">Frais locaux</th><th class="n">Management</th><th class="n">Autres frais centraux</th><th class="n">Amortissements</th><th class="n">Charges financières</th></tr></thead>
+        <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "local", c.local)}</td><td class="n">${inp(s.code, "mgmt", c.mgmt)}</td><td class="n">${inp(s.code, "central", c.central)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
       </table></div>
       <div class="row" style="gap:10px"><button id="rp-save" class="btn-primary">Recalculer</button><button id="rp-reset" class="link">Revenir aux valeurs par défaut</button></div>
-      <p class="muted" style="font-size:.85rem">Sources : comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026). Loyer = loyers et charges locatives (610) ; frais locaux = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ; frais centraux = rétribution de tiers et assurances (613, environ 20 000 € par mois pour le groupe), répartis à parts égales sur les 6 magasins. Personnel : 18 % du CA, objectif salarial de l'exercice. Brasschaat n'a pas encore de frais dans les comptes : loyer et amortissements provisoires. Vos modifications restent sur cet appareil.</p>
+      <p class="muted" style="font-size:.85rem">Sources : comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026). Loyer = loyers et charges locatives (610) ; frais locaux = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ; compte 613 « rétribution de tiers et assurances » (environ 22 000 € par mois) = management de Nicolas et Christophe (2 × 10 000 € HTVA par mois, soit 240 000 € par an) + environ 2 000 € d'autres frais centraux, répartis à parts égales sur les 6 magasins. Personnel : 18 % du CA, objectif salarial de l'exercice. Brasschaat n'a pas encore de frais dans les comptes : loyer et amortissements provisoires. Vos modifications restent sur cet appareil.</p>
     </details>
 
     <p class="muted" style="font-size:.85rem">* Estimatif : calculé à partir du CA réel, d'un coût salarial de ${P.staffMode === "hours" ? nf0.format(P.hourCost) + " €/h" : nf0.format(P.staffPct) + " % du CA"} et de la structure de coûts des comptes d'exploitation. Ce n'est pas une situation comptable ; la marge réelle varie selon le mix produits, les promotions et les variations de stock. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
@@ -807,7 +808,7 @@ function renderHyp() {
   const P = rentParams();
   $("#hdr").textContent = "Données au " + frDay(lastDay);
   const sec = (t, items) => `<div class="card stack"><h3>${t}</h3><div class="tbl"><table><tbody>${items.map(([k, v]) => `<tr><td style="width:28%;vertical-align:top;white-space:normal"><b>${k}</b></td><td style="white-space:normal;line-height:1.45">${v}</td></tr>`).join("")}</tbody></table></div></div>`;
-  const st = STORES.map(s => { const c = P.stores[s.code] || {}; return `${esc(s.name)} : loyer ${eur(c.rent)}, frais locaux ${eur(c.local)}, frais centraux ${eur(c.central)}, amortissements ${eur(c.amort)}, charges financières ${eur(c.fin)}${c.guess ? " (provisoire)" : ""}`; }).join("<br>");
+  const st = STORES.map(s => { const c = P.stores[s.code] || {}; return `${esc(s.name)} : loyer ${eur(c.rent)}, frais locaux ${eur(c.local)}, management ${eur(c.mgmt)}, autres frais centraux ${eur(c.central)}, amortissements ${eur(c.amort)}, charges financières ${eur(c.fin)}${c.guess ? " (provisoire)" : ""}`; }).join("<br>");
   $("#app").innerHTML = `
   <div class="stack">
     <div class="filters">${viewSeg()}</div>
@@ -841,8 +842,9 @@ function renderHyp() {
       ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison : 11,9 % du CA sur l'exercice 2025-26 et 17,7 % de juillet à octobre 2026 dans les comptes (620 à 629) ; au-delà d'environ 16 % de personnel, la société devient déficitaire à 42 % de marge (analyse du 30/11/2026)."],
       ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],
       ["Frais locaux", "Énergie et entretien, administration, frais d'exploitation (611, 612, 614) de chaque magasin, moyenne 2025-26."],
-      ["Frais centraux", "Rétribution de tiers et assurances (613) : environ 22 000 € par mois pour le groupe de juillet à octobre 2026 (209 k€ sur l'exercice 2025-26), répartis à parts égales sur les 6 magasins, comme dans les comptes."],
-      ["EBITDA", "Marge brute − personnel − loyer − frais locaux − frais centraux."],
+      ["Management", "Factures de management de Nicolas et Christophe : 10 000 € HTVA par mois chacun, soit 20 000 € par mois et 240 000 € par an. Frais fixes (pas un % du CA), répartis à parts égales sur les 6 magasins (3 333 € par mois chacun), comptés chaque jour calendrier. Ils sont dans le compte 613 « rétribution de tiers et assurances »."],
+      ["Autres frais centraux", "Le reste du compte 613 (assurances, honoraires) : environ 2 000 € par mois pour le groupe de juillet à octobre 2026, répartis à parts égales."],
+      ["EBITDA", "Marge brute − personnel − loyer − frais locaux − management − autres frais centraux. Tous les résultats affichés sont donc APRÈS déduction des 240 000 € de management de Nicolas et Christophe."],
       ["Résultat avant impôt", "EBITDA − amortissements (63, dotation d'octobre 2026) − charges financières (moyenne juillet-octobre 2026)."],
       ["Point mort", "CA qu'il aurait fallu sur la période pour un résultat avant impôt nul."],
       ["Projection plancher", "Le réalisé à date est conservé tel quel. Chaque jour restant jusqu'au 31 août 2027 est compté au réalisé N-1 du même jour" + (P.growthRest ? " " + signed(P.growthRest) : "") + ". Brasschaat, sans vrai N-1, suit son rythme réel depuis l'ouverture rapporté à sa référence théorique."],
@@ -853,7 +855,7 @@ function renderHyp() {
     ])}
     ${sec("À compléter pour fiabiliser", [
       ["Brasschaat", "Loyer réel (aucun loyer n'apparaît encore dans les comptes au 31/10/2026) : valeur provisoire de 3 000 €/mois. Amortissements repris d'octobre 2026."],
-      ["Frais centraux (613)", "Détail de ce que contient ce compte (honoraires de gestion, comptable, assurances, autre personnel ?) pour éviter de compter deux fois du personnel."],
+      ["Frais centraux (613)", "Confirmer le détail (20 000 € de management + assurances et honoraires) et vérifier qu'aucun salaire de vendeuse n'y passe, pour ne pas compter du personnel deux fois."],
       ["Marge par magasin", "Marge réelle par magasin si disponible (aujourd'hui un taux unique pour tous)."],
       ["Nouvelles situations comptables", "À chaque situation de Dirk, mettre à jour les montants mensuels et la marge."]
     ])}

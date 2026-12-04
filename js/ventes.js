@@ -182,9 +182,9 @@ function render() {
   const scopeName = scope === "ALL" ? "Groupe (6 magasins)" : sel[0].name;
   const perName = PERIODS.find(p => p[0] === period)[1];
   $("#hdr").textContent = "Données au " + frDay(lastDay);
-  // période de comparaison : même durée juste avant
-  const len = Math.round((D0(to) - D0(from)) / 864e5) + 1, P = agg(sel, addDays(from, -len), addDays(from, -1));
-  const vsPrev = (a, b) => b ? (a - b) / b * 100 : null;
+  // comparaison du CA : réalisé N-1 (mêmes jours l'an dernier), uniquement sur les magasins qui ont un historique
+  const selH = sel.filter(s => HIST.includes(s.code)), N1 = aggH(selH, from, to);
+  const n1Label = scope === "ALL" ? "vs N-1 (4 magasins)" : selH.length ? "vs N-1" : "pas de N-1 pour ce magasin";
   const rows = STORES.map(s => ({ s, a: agg([s], from, to) }));
   const T = agg(STORES, from, to);
   const cFrom = period === "j" || period === "7" ? addDays(to, -13) : from;
@@ -204,10 +204,10 @@ function render() {
     <div class="stack" style="gap:4px"><p class="eyebrow">${esc(perName)} · du ${frDay(from)} au ${frDay(to)}</p><h2>${esc(scopeName)}</h2></div>
 
     <div class="kpis">
-      <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="delta">${delta(vsPrev(A.real, P.real))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
+      <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="delta">${delta(N1.pct)} <span class="muted" style="font-weight:400">${n1Label}</span></span></div>
       <div class="card kpi"><span class="eyebrow">Écart vs objectif</span><b>${A.gap == null ? "—" : (A.gap >= 0 ? "+" : "−") + nf1.format(Math.abs(A.gap)) + " %"}</b><span class="delta">${delta(A.obj ? A.real - A.obj : null, "€").replace(/(\d),\d /, "$1 ")} <span class="muted" style="font-weight:400">objectif ${eur(A.obj)}</span></span></div>
-      <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b><span class="delta">${delta(vsPrev(A.tk, P.tk))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
-      <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b><span class="delta">${delta(vsPrev(A.atv, P.atv))} <span class="muted" style="font-weight:400">vs période préc.</span></span></div>
+      <div class="card kpi"><span class="eyebrow">Tickets</span><b>${int(A.tk)}</b></div>
+      <div class="card kpi"><span class="eyebrow">Ticket moyen</span><b>${A.atv == null ? "—" : nf1.format(A.atv) + " €"}</b></div>
       <div class="card kpi"><span class="eyebrow">Tickets nommés</span><b>${pc(A.namedP)}</b><span class="muted" style="font-size:.85rem">dont 1er nommé ${pc(A.firstP)}</span></div>
     </div>
 

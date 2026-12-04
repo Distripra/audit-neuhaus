@@ -595,13 +595,14 @@ function renderAna() {
    - EBITDA = marge brute − personnel − loyer − autres frais ; résultat avant impôt = EBITDA − amortissements − charges financières.
    Projection fin d'exercice (31 août) = réalisé à date + objectifs restants × taux de réalisation à date ; personnel restant au coût
    moyen par jour constaté à date ; frais fixes sur l'année complète. Les paramètres se modifient dans l'écran (mémorisés sur l'appareil). */
-const RENT_KEY = "neuhaus-rent-params-v5";
+const RENT_KEY = "neuhaus-rent-params-v6";
 const RENT_DEF = {
   margin: 46,            // % — choix de Nicolas (04/12/2026) ; les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026
   staffMode: "pct",      // "pct" : personnel = % du CA ; "hours" : heures du planning × coût horaire
   staffPct: 18,          // % du CA — objectif salarial 2026-27
   hourCost: 25,          // €/h — coût réel moyen
-  growthRest: 0,         // % vs N-1 appliqué aux mois suivants pour les 4 magasins historiques
+  growthRest: 0,
+  actProv: 12,           // % ajouté aux frais de personnel réels des comptes mensuels : provision pécule + prime de fin d'année, passée seulement en juin (26,7 k€ en 2026)         // % vs N-1 appliqué aux mois suivants pour les 4 magasins historiques
   // € par mois. local = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ;
   // central = quote-part des frais centraux « rétribution de tiers et assurances » (613, ~22 000 €/mois de juil. à oct. 2026, répartis sur 6 magasins)
   // amortissements = dotation d'octobre 2026 ; charges financières = moyenne juil.-oct. 2026 (situation au 31/10/2026)
@@ -615,11 +616,18 @@ const RENT_DEF = {
   }
 };
 const FY_END = "2027-08-31";
+/* Frais de personnel réels (comptes 620-629 des situations de Dirk), par magasin et par mois. À compléter à chaque situation. */
+const ACT_PAY = {
+  "2026-09": { ELSENE: 4531, STOCKEL: 4470, BASCULE: 3923, MECHELEN: 4339, WEMMEL: 5519, BRASSCHAAT: 0 },
+  "2026-10": { ELSENE: 7127, STOCKEL: 5369, BASCULE: 5643, MECHELEN: 5890, WEMMEL: 6355, BRASSCHAAT: 5332 }
+};
+const dim = m => { const [y, mm] = m.split("-").map(Number); return new Date(Date.UTC(y, mm, 0)).getUTCDate(); };
+const actDay = (code, d) => { const a = ACT_PAY[d.slice(0, 7)]; return a && a[code] != null ? a[code] / dim(d.slice(0, 7)) : null; };
 let RP = null;
 function rentParams() {
   if (RP) return RP;
   RP = JSON.parse(JSON.stringify(RENT_DEF));
-  try { const v = JSON.parse(localStorage.getItem(RENT_KEY) || "null"); if (v) { ["margin", "staffMode", "staffPct", "hourCost", "growthRest"].forEach(k => { if (v[k] != null) RP[k] = v[k]; }); Object.keys(v.stores || {}).forEach(k => { if (RP.stores[k]) Object.assign(RP.stores[k], v.stores[k]); }); } } catch (e) {}
+  try { const v = JSON.parse(localStorage.getItem(RENT_KEY) || "null"); if (v) { ["margin", "staffMode", "staffPct", "hourCost", "growthRest", "actProv"].forEach(k => { if (v[k] != null) RP[k] = v[k]; }); Object.keys(v.stores || {}).forEach(k => { if (RP.stores[k]) Object.assign(RP.stores[k], v.stores[k]); }); } } catch (e) {}
   return RP;
 }
 const saveRent = () => { try { localStorage.setItem(RENT_KEY, JSON.stringify(RP)); } catch (e) {} };
@@ -629,15 +637,17 @@ const NOC = { rent: 0, local: 0, mgmt: 0, central: 0, amort: 0, fin: 0 };
 /* P&L d'un magasin sur [from, to] (réalisé) */
 function pnl(s, from, to) {
   if (!s.open) return null;
-  const o = { s, real: 0, h: 0, cal: 0 };
+  const o = { s, real: 0, h: 0, cal: 0, staffAct: 0, realM: 0, hM: 0, actDays: 0 };
   const f = from < s.open ? s.open : from, t = to < lastDay ? to : lastDay;
-  for (let d = f; d <= t; d = addDays(d, 1)) { o.cal++; const x = s.days.get(d); if (x) { o.real += x.real || 0; o.h += x.real ? (x.h || 0) : 0; } }
+  for (let d = f; d <= t; d = addDays(d, 1)) { o.cal++; const x = s.days.get(d), a = actDay(s.code, d); if (a != null) { o.staffAct += a; o.actDays++; } if (x) { o.real += x.real || 0; o.h += x.real ? (x.h || 0) : 0; if (a == null) { o.realM += x.real || 0; o.hM += x.real ? (x.h || 0) : 0; } } }
   return finishPnl(o);
 }
 function finishPnl(o) {
   const P = rentParams(), c = P.stores[o.s.code] || NOC;
   o.gm = o.real * P.margin / 100;
-  o.staff = P.staffMode === "hours" && o.h != null ? o.h * P.hourCost : o.real * P.staffPct / 100;
+  const rM = o.realM ?? o.real, hM = o.hM ?? o.h;
+  o.staffActP = (o.staffAct || 0) * (1 + (P.actProv || 0) / 100);
+  o.staff = o.staffActP + (P.staffMode === "hours" && hM != null ? hM * P.hourCost : rM * P.staffPct / 100);
   o.rent = perDay(c.rent) * o.cal; o.other = perDay((c.local || 0) + (c.central || 0)) * o.cal; o.mgmt = perDay(c.mgmt || 0) * o.cal;
   o.ebitda = o.gm - o.staff - o.rent - o.other - o.mgmt;
   o.below = (perDay(c.amort) + perDay(c.fin)) * o.cal;
@@ -659,12 +669,12 @@ const NO_REAL_N1 = ["BRASSCHAAT"];
 function pnlYear(s, mode) {
   if (!s.open) return null;
   const P = rentParams();
-  let real = 0, refTD = 0, h = 0, cal = 0, refAll = 0;
-  for (let d = s.open; d <= lastDay; d = addDays(d, 1)) { cal++; const x = s.days.get(d); if (!x) continue; refAll += x.ref || 0; if (x.real) { real += x.real; refTD += x.ref || 0; h += x.h || 0; } }
+  let real = 0, refTD = 0, h = 0, cal = 0, refAll = 0, staffAct = 0, realM = 0, hM = 0;
+  for (let d = s.open; d <= lastDay; d = addDays(d, 1)) { cal++; const x = s.days.get(d), a = actDay(s.code, d); if (a != null) staffAct += a; if (!x) continue; refAll += x.ref || 0; if (x.real) { real += x.real; refTD += x.ref || 0; h += x.h || 0; if (a == null) { realM += x.real; hM += x.h || 0; } } }
   const idxY = refTD ? real / refTD : 1, f = NO_REAL_N1.includes(s.code) ? idxY : 1 + P.growthRest / 100;
   let rest = 0;
   for (let d = addDays(lastDay, 1); d <= FY_END; d = addDays(d, 1)) { cal++; const x = s.days.get(d); if (!x) continue; refAll += x.ref || 0; rest += mode === "obj" ? (x.obj || 0) : (x.ref || 0) * f; }
-  const o = { s, real: real + rest, realTD: real, rest, h: h + (real ? rest * h / real : 0), cal, ref: refAll, f, hist: HIST.includes(s.code) };
+  const o = { s, real: real + rest, realTD: real, rest, h: h + (real ? rest * h / real : 0), cal, ref: refAll, f, hist: HIST.includes(s.code), staffAct, realM: realM + rest, hM: hM + (real ? rest * h / real : 0) };
   finishPnl(o); o.vsRef = refAll ? (o.real - refAll) / refAll * 100 : null;
   return o;
 }
@@ -691,7 +701,7 @@ function renderRent() {
   const detail = o => `<div class="tbl"><table><tbody>
       ${line("CA réalisé HTVA", o.real, null)}
       ${line("Marge brute (" + nf0.format(P.margin) + " %)", o.gm, null)}
-      ${line(P.staffMode === "hours" ? "Personnel (heures du planning × " + nf0.format(P.hourCost) + " €/h)" : "Personnel (" + nf0.format(P.staffPct) + " % du CA)", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
+      ${line("Personnel (réel des comptes + " + nf0.format(P.actProv) + " % de provisions, puis " + (P.staffMode === "hours" ? "heures × " + nf0.format(P.hourCost) + " €/h" : nf0.format(P.staffPct) + " % du CA") + ")", -o.staff, o.real ? -o.staff / o.real * 100 : null)}
       ${line("Loyer et charges locatives", -o.rent, o.real ? -o.rent / o.real * 100 : null)}
       ${line("Énergie, entretien, administration, assurances, divers", -o.other, o.real ? -o.other / o.real * 100 : null)}
       ${line("Management (Nicolas et Christophe)", -o.mgmt, o.real ? -o.mgmt / o.real * 100 : null)}
@@ -714,6 +724,7 @@ function renderRent() {
       <div class="card kpi"><span class="eyebrow">CA réalisé (HTVA)</span><b>${eur(A.real)}</b><span class="muted" style="font-size:.85rem">marge brute ${eur(A.gm)}</span></div>
       <div class="card kpi"><span class="eyebrow">EBITDA estimé*</span><b>${money(A.ebitda)}</b><span class="muted" style="font-size:.85rem">${pctS(A.ebP)} du CA</span></div>
       <div class="card kpi"><span class="eyebrow">Résultat avant impôt*</span><b>${money(A.res)}</b><span class="muted" style="font-size:.85rem">${pctS(A.resP)} du CA</span></div>
+      <div class="card kpi"><span class="eyebrow">Personnel / CA*</span><b>${pctS(A.real ? A.staff / A.real * 100 : null)}</b><span class="muted" style="font-size:.85rem">réel des comptes pour sept.-oct.</span></div>
       <div class="card kpi"><span class="eyebrow">CA du point mort</span><b>${eur(A.be)}</b><span class="muted" style="font-size:.85rem">${A.be ? (A.real >= A.be ? "dépassé de " + eur(A.real - A.be) : "manque " + eur(A.be - A.real)) : ""}</span></div>
       <div class="card kpi"><span class="eyebrow">Projection exercice*</span><b>${money(Y.res)}</b><span class="muted" style="font-size:.85rem">plancher (reste de l'année = N-1) · ${money(YO.res)} si objectif atteint</span></div>
     </div>
@@ -757,6 +768,7 @@ function renderRent() {
         <label>Personnel <select data-rp="_" data-f="staffMode" style="padding:6px 8px"><option value="pct"${P.staffMode === "pct" ? " selected" : ""}>% du CA</option><option value="hours"${P.staffMode === "hours" ? " selected" : ""}>heures du planning × coût horaire</option></select></label>
         <label>Personnel (% du CA) ${inp("_", "staffPct", P.staffPct)}</label>
         <label>Coût horaire (€/h) ${inp("_", "hourCost", P.hourCost)}</label>
+        <label>Provisions sur personnel réel (%) ${inp("_", "actProv", P.actProv)}</label>
         <label>Plancher : reste de l'année vs N-1 (%) ${inp("_", "growthRest", P.growthRest)}</label>
       </div>
       <div class="tbl"><table>
@@ -838,6 +850,7 @@ function renderHyp() {
     ${sec("Rentabilité* (estimatif)", [
       ["Principe", "Un compte de résultat estimé par magasin, recalculé pour la période choisie : CA réel × structure de coûts. Ce n'est pas une situation comptable."],
       ["Marge brute", nf0.format(P.margin) + " % du CA, hypothèse fixée par Nicolas le 04/12/2026. Pour comparaison, les comptes d'exploitation montrent 41,2 % sur 2025-26 et 42 % sur juil.-sept. 2026 (variations de stock comprises)."],
+      ["Personnel réel", "Pour les mois déjà clôturés par Dirk (septembre et octobre 2026), l'app prend les frais de personnel réellement comptabilisés par magasin (comptes 620 à 629), majorés de " + nf0.format(P.actProv) + " % : le pécule de vacances et la prime de fin d'année ne sont provisionnés qu'en juin (26,7 k€ en 2026, environ 12 % des frais de personnel). Les mois suivants utilisent l'hypothèse ci-dessous. Septembre 2026 contient un crédit de charges patronales (+2,4 k€ pour le groupe). Source détaillée : Drive › NEUHAUS › 01 Finances & Reporting › CFO Distripra."],
       ["Redevances Neuhaus", "Aucune ligne séparée : tout est compris dans la marge (prix d'achat des produits), confirmé par Nicolas le 04/12/2026."],
       ["Personnel", P.staffMode === "hours" ? "Heures du planning × " + nf0.format(P.hourCost) + " €/h." : nf0.format(P.staffPct) + " % du CA : objectif salarial de l'exercice fixé par Nicolas. Pas de majoration pour provisions (le planning surestime déjà un peu les heures réellement payées). Pour comparaison : 11,9 % du CA sur l'exercice 2025-26 et 17,7 % de juillet à octobre 2026 dans les comptes (620 à 629) ; au-delà d'environ 16 % de personnel, la société devient déficitaire à 42 % de marge (analyse du 30/11/2026)."],
       ["Loyer", "Loyers et charges locatives (compte 610), montant annuel 2025-26 ramené au mois, réparti par jour calendrier."],

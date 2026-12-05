@@ -198,6 +198,7 @@ function render() {
   const WK = fullWeeks(sel);
   const perStore = STORES.map(s => ({ name: s.name, color: s.color, vals: fullWeeks([s]).map(b => b.a.days ? b.a.real : null) }));
   const daily = []; for (let d = to; d >= from && daily.length < 31; d = addDays(d, -1)) daily.push({ d, a: agg(sel, d, d) });
+  const UP = upcoming(sel);
   const AL = alerts(sel), LD = landingAll(sel), monthName = D0(lastDay).toLocaleDateString("fr-BE", { month: "long", timeZone: "UTC" });
 
   $("#app").innerHTML = `
@@ -228,6 +229,8 @@ function render() {
       <p class="hint">Où chaque magasin va finir le mois s'il garde son rythme actuel par rapport à l'objectif, et ce qu'il doit vendre par jour ouvert pour l'atteindre.</p>
       <div>${LD.L.map(landingRow).join("")}${LD.L.length > 1 ? landingRow(LD.T) : ""}</div>
     </div>
+
+    ${upcomingCard(UP, scopeName)}
 
     <div class="card stack">
       <h3>Magasins : ${esc(perName.toLowerCase())}</h3>
@@ -278,6 +281,46 @@ function render() {
   lineChart($("#c3"), WK, [{ name: "Ticket moyen", color: col, vals: WK.map(b => b.a.atv) }], v => nf0.format(v) + " €",
     i => `<b>${esc(WK[i].title)}</b><br>Ticket moyen : <b>${WK[i].a.atv == null ? "—" : nf1.format(WK[i].a.atv) + " €"}</b>`);
   barChart($("#c4"), WK, b => b.a.tk, null, k, i => `<b>${esc(WK[i].title)}</b><br>Tickets : <b>${int(WK[i].a.tk)}</b>`, col);
+  barChart($("#u1"), UP.days, x => x.obj, x => x.ref, k,
+    i => { const x = UP.days[i]; return `<b>${esc(frDay(x.d))}</b><br>Objectif : <b>${eur(x.obj)}</b><br>Réf. N-1 : ${eur(x.ref)}${x.proj != null ? "<br>Au rythme actuel : " + eur(x.proj) : ""}`; }, col);
+}
+
+/* ---------- à venir : objectifs des 2 prochaines semaines ----------
+   Objectif = colonne D du fichier ; réf. N-1 = colonne C ; « au rythme actuel » = objectif × taux de réalisation du mois en cours du magasin. */
+function upcoming(stores) {
+  const from = addDays(lastDay, 1), to = addDays(monday(from), from === monday(from) ? 13 : 20);   // fin de la semaine en cours + les 2 semaines suivantes
+  const L = landingAll(STORES).L, rate = s => { const l = L.find(x => x.s === s); return l && l.rate != null ? l.rate : null; };
+  const sum = (ss, a, b) => { const o = { obj: 0, ref: 0, proj: 0, projOk: true, n: 0 }; ss.forEach(s => { const r = rate(s); eachDay(s, a, b, x => { if (!(x.obj > 0)) return; o.obj += x.obj; o.ref += x.ref || 0; if (r == null) o.projOk = false; else o.proj += x.obj * r; o.n++; }); }); if (!o.projOk) o.proj = null; o.vsRef = o.ref ? (o.obj - o.ref) / o.ref * 100 : null; return o; };
+  const weeks = [];
+  for (let w = monday(from); w <= to; w = addDays(w, 7)) {
+    const a = w < from ? from : w, b = addDays(w, 6) > to ? to : addDays(w, 6);
+    const lbl = (a === w && b === addDays(w, 6) ? "S" : a === w ? "Début S" : "Fin S") + weekNo(w);
+    weeks.push({ a, b, label: lbl, sub: D0(a).getUTCDate() + (a === b ? "" : "–" + D0(b).getUTCDate()) + " " + MONTHS[+b.slice(5, 7) - 1], t: sum(stores, a, b) });
+  }
+  const days = []; for (let d = from; d <= to; d = addDays(d, 1)) { const t = sum(stores, d, d); days.push({ d, label: String(D0(d).getUTCDate()), obj: t.obj, ref: t.ref, proj: t.proj, vsRef: t.vsRef, n: t.n }); }
+  const per = stores.map(s => ({ s, rate: rate(s), w: weeks.map(wk => sum([s], wk.a, wk.b)), tot: sum([s], from, to) }));
+  return { from, to, weeks, days, per, tot: sum(stores, from, to), any: days.some(x => x.obj > 0) };
+}
+function upcomingCard(U, scopeName) {
+  if (!U.any) return `<div class="card stack"><h3>À venir : 2 prochaines semaines</h3><p class="note">Pas d'objectif dans le fichier de projection pour cette période.</p></div>`;
+  const rp = r => r == null ? "—" : nf0.format(r * 100) + " %";
+  return `<div class="card stack">
+      <div class="row" style="justify-content:space-between"><h3>À venir : objectifs des 2 prochaines semaines</h3>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Objectif</span><span><i class="tick"></i>Réf. N-1</span></div></div>
+      <p class="hint">Du ${frDay(U.from)} au ${frDay(U.to)} · ${esc(scopeName)}. « Au rythme actuel » applique à l'objectif le taux de réalisation du mois en cours de chaque magasin.</p>
+      <div class="kpis">${U.weeks.map(w => `<div class="card kpi"><span class="eyebrow">${esc(w.label)} · ${esc(w.sub)}</span><b>${eur(w.t.obj)}</b><span class="muted" style="font-size:.85rem">au rythme actuel ${eur(w.t.proj)} · réf. N-1 ${eur(w.t.ref)}</span></div>`).join("")}</div>
+      <div class="chart" id="u1"></div>
+      <div class="tbl"><table>
+        <thead><tr><th>Magasin</th>${U.weeks.map(w => `<th class="n">${esc(w.label)}<br><span class="muted" style="font-weight:400">${esc(w.sub)}</span></th>`).join("")}<th class="n">Total</th><th class="n">Réalisation du mois</th><th class="n">Au rythme actuel</th></tr></thead>
+        <tbody>${U.per.map(p => `<tr data-store="${p.s.code}"><td>${dot(p.s)}</td>${p.w.map(x => `<td class="n">${eur(x.obj)}</td>`).join("")}<td class="n"><b>${eur(p.tot.obj)}</b></td><td class="n">${rp(p.rate)}</td><td class="n">${eur(p.tot.proj)}</td></tr>`).join("")}
+        ${U.per.length > 1 ? `<tr class="total"><td>Total</td>${U.weeks.map(w => `<td class="n">${eur(w.t.obj)}</td>`).join("")}<td class="n">${eur(U.tot.obj)}</td><td class="n">${U.tot.obj && U.tot.proj != null ? rp(U.tot.proj / U.tot.obj) : "—"}</td><td class="n">${eur(U.tot.proj)}</td></tr>` : ""}</tbody>
+      </table></div>
+      <details><summary class="muted" style="cursor:pointer">Détail jour par jour</summary>
+      <div class="tbl"><table>
+        <thead><tr><th>Jour</th><th class="n">Objectif</th><th class="n">Réf. N-1</th><th class="n">Objectif vs N-1</th><th class="n">Au rythme actuel</th></tr></thead>
+        <tbody>${U.days.map(x => `<tr><td>${frDay(x.d)}</td><td class="n"><b>${x.n ? eur(x.obj) : "fermé"}</b></td><td class="n">${x.n ? eur(x.ref) : "—"}</td><td class="n">${x.n ? signed(x.vsRef) : "—"}</td><td class="n">${x.n ? eur(x.proj) : "—"}</td></tr>`).join("")}</tbody>
+      </table></div></details>
+    </div>`;
 }
 
 /* ---------- onglet « 2026 vs 2025 » : 4 magasins historiques, réalisé contre réalisé ----------

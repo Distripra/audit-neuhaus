@@ -194,25 +194,31 @@ const dEur = (v, dec) => v == null || isNaN(v) ? '<span class="cell na">—</spa
 const dInt = v => v == null || isNaN(v) ? '<span class="cell na">—</span>' : `<span class="cell ${v >= 0 ? "ok" : "bad"}">${v >= 0 ? "+" : "−"}${nf0.format(Math.abs(v))}</span>`;
 const eur1 = v => v == null || isNaN(v) ? "—" : nf1.format(v) + " €";
 function renderMain() {
-  const [from, to] = range(), perName = PERIODS.find(p => p[0] === period)[1];
+  let [from, to] = range(); const perName = PERIODS.find(p => p[0] === period)[1];
   $("#hdr").textContent = "Données au " + frDay(lastDay);
+  // Semaine en cours : du lundi au dimanche de la semaine d'aujourd'hui ; le réalisé s'arrête au dernier jour connu.
+  const isW = period === "w", today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Brussels" });
+  const wkFrom = monday(today), wkTo = addDays(wkFrom, 6);
+  if (isW) { from = wkFrom; to = lastDay < wkTo ? lastDay : wkTo; }
+  const objWeek = list => list.reduce((t, s) => { for (let d = wkFrom; d <= wkTo; d = addDays(d, 1)) { const x = s.days.get(d); if (x) t += x.obj || 0; } return t; }, 0);
+  const left = Math.max(0, Math.round((D0(wkTo) - D0(to < wkFrom ? addDays(wkFrom, -1) : to)) / 864e5));
   const OLD = STORES.filter(s => HIST.includes(s.code)), NEW = STORES.filter(s => !HIST.includes(s.code));
   const COLS = {
-    ca: ["CA", "CA N-1", "Δ vs N-1", "Objectif", "Δ vs objectif"],
+    ca: isW ? ["Réalisé", "CA N-1", "Δ vs N-1", "Objectif à date", "Δ vs objectif", "Objectif semaine", "Reste à réaliser"] : ["CA", "CA N-1", "Δ vs N-1", "Objectif", "Δ vs objectif"],
     tk: ["Tickets", "Tickets N-1", "Δ vs N-1"],
     atv: ["ATV", "ATV N-1", "Δ vs N-1"]
   }[view];
-  const cells = o => view === "ca"
-    ? `<td class="n"><b>${o.days ? eur(o.real) : "—"}</b></td><td class="n">${o.r25 == null ? "—" : eur(o.r25)}</td><td class="n">${dEur(o.r25 == null || !o.days ? null : o.real - o.r25)}</td><td class="n">${o.obj ? eur(o.obj) : "—"}</td><td class="n">${dEur(o.obj && o.days ? o.real - o.obj : null)}</td>`
+  const restCell = (o, ow) => !ow ? "—" : ow - (o.days ? o.real : 0) > 0 ? `<b>${eur(ow - (o.days ? o.real : 0))}</b>` : '<span class="cell ok">✓ atteint</span>';
+  const cells = (o, list) => view === "ca"
+    ? (w => `<td class="n"><b>${o.days ? eur(o.real) : "—"}</b></td><td class="n">${o.r25 == null ? "—" : eur(o.r25)}</td><td class="n">${dEur(o.r25 == null || !o.days ? null : o.real - o.r25)}</td><td class="n">${o.obj ? eur(o.obj) : "—"}</td><td class="n">${dEur(o.obj && o.days ? o.real - o.obj : null)}</td>${isW ? `<td class="n">${w ? eur(w) : "—"}</td><td class="n">${restCell(o, w)}</td>` : ""}`)(isW ? objWeek(list) : 0)
     : view === "tk"
     ? `<td class="n"><b>${o.tk ? int(o.tk) : "—"}</b></td><td class="n">${o.t25 ? int(o.t25) : "—"}</td><td class="n">${dInt(o.t25 && o.tk ? o.tk - o.t25 : null)}</td>`
     : `<td class="n"><b>${eur1(o.atv)}</b></td><td class="n">${eur1(o.atv25)}</td><td class="n">${dEur(o.atv != null && o.atv25 != null ? o.atv - o.atv25 : null, true)}</td>`;
-  const line = (label, o, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${label}</td>${cells(o)}</tr>`;
+  const line = (label, list, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${label}</td>${cells(mainRow(list, from, to), list)}</tr>`;
   const head = `<thead><tr><th>Magasin</th>${COLS.map(c => `<th class="n">${c}</th>`).join("")}</tr></thead>`;
   const block = (title, list, totalLabel) => `<tr class="sec"><td colspan="${COLS.length + 1}">${title}</td></tr>
-    ${list.map(s => line(dot(s), mainRow([s], from, to))).join("")}
-    ${line(totalLabel, mainRow(list, from, to), "total")}`;
-  const G = mainRow(STORES, from, to);
+    ${list.map(s => line(dot(s), [s])).join("")}
+    ${line(totalLabel, list, "total")}`;
   const title = { ca: "Chiffre d'affaires (HTVA)", tk: "Nombre de tickets", atv: "Ticket moyen (ATV)" }[view];
   $("#app").innerHTML = `
   <div class="stack">
@@ -220,11 +226,11 @@ function renderMain() {
       ${viewSeg()}
       <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
     </div>
-    <div class="stack" style="gap:4px"><p class="eyebrow">${esc(perName)} · ${from === to ? frDay(to) : "du " + frDay(from) + " au " + frDay(to)}</p><h2>${title}</h2></div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">${isW ? "Semaine du " + frDay(wkFrom) + " au " + frDay(wkTo) + " · " + (to < wkFrom ? "aucun jour réalisé" : "réalisé jusqu'au " + frDay(to)) + " · " + (left ? left + (left > 1 ? " jours restants" : " jour restant") : "semaine complète") : esc(perName) + " · " + (from === to ? frDay(to) : "du " + frDay(from) + " au " + frDay(to))}</p><h2>${title}</h2></div>
     <div class="card"><div class="tbl big"><table>${head}<tbody>
       ${block("4 magasins existants", OLD, "Total existants")}
       ${block("2 nouveaux magasins", NEW, "Total nouveaux")}
-      ${line("Groupe (6 magasins)", G, "total grp")}
+      ${line("Groupe (6 magasins)", STORES, "total grp")}
     </tbody></table></div></div>
     <p style="text-align:right;font-size:.85rem"><button class="link" id="logout">Se déconnecter</button></p>
   </div>`;

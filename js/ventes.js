@@ -201,16 +201,20 @@ function renderMain() {
   const wkFrom = monday(today), wkTo = addDays(wkFrom, 6);
   if (isW) { from = wkFrom; to = lastDay < wkTo ? lastDay : wkTo; }
   const objWeek = list => list.reduce((t, s) => { for (let d = wkFrom; d <= wkTo; d = addDays(d, 1)) { const x = s.days.get(d); if (x) t += x.obj || 0; } return t; }, 0);
+  // J-1 : objectif du jour (J) et du lendemain (J+1), par magasin
+  const isJ = period === "j", dJ = today, dJ1 = addDays(today, 1);
+  const objDay = (list, d) => list.reduce((t, s) => { const x = s.days.get(d); return t + (x && x.obj || 0); }, 0);
+  const shortDay = d => D0(d).toLocaleDateString("fr-BE", { weekday: "short", day: "numeric", timeZone: "UTC" });
   const left = Math.max(0, Math.round((D0(wkTo) - D0(to < wkFrom ? addDays(wkFrom, -1) : to)) / 864e5));
   const OLD = STORES.filter(s => HIST.includes(s.code)), NEW = STORES.filter(s => !HIST.includes(s.code));
   const COLS = {
-    ca: isW ? ["Réalisé", "CA N-1", "Δ vs N-1", "Objectif à date", "Δ vs objectif", "Objectif semaine", "Reste à réaliser"] : ["CA", "CA N-1", "Δ vs N-1", "Objectif", "Δ vs objectif"],
+    ca: isW ? ["Réalisé", "CA N-1", "Δ vs N-1", "Objectif à date", "Δ vs objectif", "Objectif semaine", "Reste à réaliser"] : isJ ? ["CA J-1", "CA N-1", "Δ vs N-1", "Objectif J-1", "Δ vs objectif", "Objectif J · " + shortDay(dJ), "Objectif J+1 · " + shortDay(dJ1)] : ["CA", "CA N-1", "Δ vs N-1", "Objectif", "Δ vs objectif"],
     tk: ["Tickets", "Tickets N-1", "Δ vs N-1"],
     atv: ["ATV", "ATV N-1", "Δ vs N-1"]
   }[view];
   const restCell = (o, ow) => !ow ? "—" : ow - (o.days ? o.real : 0) > 0 ? `<b>${eur(ow - (o.days ? o.real : 0))}</b>` : '<span class="cell ok">✓ atteint</span>';
   const cells = (o, list) => view === "ca"
-    ? (w => `<td class="n"><b>${o.days ? eur(o.real) : "—"}</b></td><td class="n">${o.r25 == null ? "—" : eur(o.r25)}</td><td class="n">${dEur(o.r25 == null || !o.days ? null : o.real - o.r25)}</td><td class="n">${o.obj ? eur(o.obj) : "—"}</td><td class="n">${dEur(o.obj && o.days ? o.real - o.obj : null)}</td>${isW ? `<td class="n">${w ? eur(w) : "—"}</td><td class="n">${restCell(o, w)}</td>` : ""}`)(isW ? objWeek(list) : 0)
+    ? (w => `<td class="n"><b>${o.days ? eur(o.real) : "—"}</b></td><td class="n">${o.r25 == null ? "—" : eur(o.r25)}</td><td class="n">${dEur(o.r25 == null || !o.days ? null : o.real - o.r25)}</td><td class="n">${o.obj ? eur(o.obj) : "—"}</td><td class="n">${dEur(o.obj && o.days ? o.real - o.obj : null)}</td>${isW ? `<td class="n">${w ? eur(w) : "—"}</td><td class="n">${restCell(o, w)}</td>` : ""}${isJ ? [dJ, dJ1].map(d => { const v = objDay(list, d); return `<td class="n">${v ? eur(v) : "—"}</td>`; }).join("") : ""}`)(isW ? objWeek(list) : 0)
     : view === "tk"
     ? `<td class="n"><b>${o.tk ? int(o.tk) : "—"}</b></td><td class="n">${o.t25 ? int(o.t25) : "—"}</td><td class="n">${dInt(o.t25 && o.tk ? o.tk - o.t25 : null)}</td>`
     : `<td class="n"><b>${eur1(o.atv)}</b></td><td class="n">${eur1(o.atv25)}</td><td class="n">${dEur(o.atv != null && o.atv25 != null ? o.atv - o.atv25 : null, true)}</td>`;

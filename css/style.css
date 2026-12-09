@@ -165,3 +165,15 @@ a{color:var(--cocoa)}
 .aud td{text-align:center}.aud td:first-child{text-align:left}
 .aud td small{display:block;font-size:.74rem;margin-top:3px;font-variant-numeric:tabular-nums}
 @media (max-width:600px){.lrow{grid-template-columns:1fr auto}.lrow>.track,.lrow>.dbar,.lrow>.stack,.lrow .sub{grid-column:1/-1}.lrow>.n{grid-row:1;grid-column:2}}
+
+/* Vue 6 magasins : tableaux lisibles, sans commentaires */
+.viz .cmt{display:none}
+.tbl.big table{font-size:1rem}
+.tbl.big td,.tbl.big th{padding:11px 10px}
+.tbl.big td b{font-size:1.08rem}
+.tbl.big tr.total td{background:var(--gold-soft)}
+.tbl.big tr.grp td{font-size:1.1rem}
+.tbl.big .cell{min-width:84px}
+.tbl.big tr.sec td{font-family:var(--f-display);font-size:1.15rem;font-weight:700;padding-top:20px;border-bottom:2px solid var(--gold)}
+.tbl.big tr.grp td{background:var(--cocoa);color:var(--cocoa-ink);border-top:10px solid var(--surface)}
+@media (max-width:560px){.tbl.big table{font-size:.84rem}.tbl.big td,.tbl.big th{padding:9px 5px}.tbl.big td b{font-size:.9rem}.tbl.big .cell{min-width:58px;padding:3px 4px}.tbl.big tr.grp td{font-size:.9rem}.tbl.big th{font-size:.66rem}}

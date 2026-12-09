@@ -14,10 +14,10 @@ const monday = s => { const d = D0(s); return addDays(s, -((d.getUTCDay() + 6) %
 const weekNo = s => { const d = D0(s); return isoWeek(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
 const frDay = s => D0(s).toLocaleDateString("fr-BE", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];   // couleur fixe par magasin
-const PERIODS = [["j", "Dernier jour"], ["7", "7 jours"], ["m", "Mois en cours"], ["pm", "Mois précédent"], ["ytd", "Depuis le 1er sept."]];
+const PERIODS = [["j", "J-1"], ["w", "Semaine en cours"], ["m", "Mois en cours"], ["ytd", "Depuis septembre"]];
 
 let DATA = null, STORES = [], lastDay = null, firstDay = null, updated = "";
-let scope = "ALL", period = "m", view = "obj";
+let scope = "ALL", period = "j", view = "ca";
 let AUD = null;   // audits (chargés à la première ouverture de l'onglet Analyses)
 const HIST = ["ELSENE", "BASCULE", "STOCKEL", "MECHELEN"];   // magasins avec un vrai réalisé 2025
 
@@ -36,6 +36,7 @@ function prepare(res) {
 const inScope = () => scope === "ALL" ? STORES : STORES.filter(s => s.code === scope);
 function range() {
   if (period === "j") return [lastDay, lastDay];
+  if (period === "w") return [monday(lastDay), lastDay];
   if (period === "7") return [addDays(lastDay, -6), lastDay];
   if (period === "m") return [lastDay.slice(0, 8) + "01", lastDay];
   if (period === "pm") { const end = addDays(lastDay.slice(0, 8) + "01", -1); return [end.slice(0, 8) + "01", end]; }
@@ -169,7 +170,7 @@ async function load(pin) {
   } catch (e) { try { sessionStorage.removeItem(PIN_KEY); } catch (x) {} loginView(e.message); }
 }
 
-const viewSeg = () => `<div class="seg" role="group" aria-label="Vue"><button data-v="obj" aria-pressed="${view === "obj"}">Objectifs (6 magasins)</button><button data-v="hist" aria-pressed="${view === "hist"}">2026 vs 2025 (4 magasins)</button><button data-v="ana" aria-pressed="${view === "ana"}">Analyses</button><button data-v="rent" aria-pressed="${view === "rent"}">Rentabilité*</button><button data-v="hyp" aria-pressed="${view === "hyp"}">Hypothèses</button></div>`;
+const viewSeg = () => `<div class="seg" role="group" aria-label="Vue">${[["ca", "Analyse CA"], ["tk", "Tickets"], ["atv", "ATV"], ["rent", "Rentabilité*"], ["hyp", "Hypothèses"]].map(v => `<button data-v="${v[0]}" aria-pressed="${view === v[0]}">${v[1]}</button>`).join("")}</div>`;
 function bindCommon() {
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; if (view === "hist" && scope !== "ALL" && !HIST.includes(scope)) scope = "ALL"; render(); });
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
@@ -177,7 +178,60 @@ function bindCommon() {
   document.querySelectorAll("[data-store]").forEach(r => r.onclick = () => { scope = scope === r.dataset.store ? "ALL" : r.dataset.store; render(); });
   $("#logout").onclick = () => { try { sessionStorage.removeItem(PIN_KEY); } catch (e) {} DATA = null; loginView(); };
 }
+/* ---------- vue principale : les 6 magasins (4 existants, puis les 2 nouveaux) ---------- */
+/* CA, tickets et ticket moyen de la période, contre N-1 (mêmes jours, magasins existants) et contre l'objectif (CA). */
+function mainRow(stores, from, to) {
+  const a = agg(stores, from, to), hist = stores.filter(s => HIST.includes(s.code));
+  const o = { real: a.real, obj: a.obj, tk: a.tk, atv: a.atv, days: a.days, r25: null, t25: null, atv25: null };
+  if (hist.length === stores.length && hist.length) {
+    let r25 = 0, t25 = 0, rc = 0, tc = 0;
+    hist.forEach(s => { for (let d = from; d <= to && d <= lastDay; d = addDays(d, 1)) { const x = s.days.get(d); if (!x || x.real == null) continue; r25 += x.ref || 0; t25 += x.tk1 || 0; if (x.tk1 && x.ref) { rc += x.ref; tc += x.tk1; } } });
+    o.r25 = r25; o.t25 = t25; o.atv25 = tc ? rc / tc : null;
+  }
+  return o;
+}
+const dEur = (v, dec) => v == null || isNaN(v) ? '<span class="cell na">—</span>' : `<span class="cell ${v >= 0 ? "ok" : "bad"}">${v >= 0 ? "+" : "−"}${(dec ? nf1 : nf0).format(Math.abs(v))} €</span>`;
+const dInt = v => v == null || isNaN(v) ? '<span class="cell na">—</span>' : `<span class="cell ${v >= 0 ? "ok" : "bad"}">${v >= 0 ? "+" : "−"}${nf0.format(Math.abs(v))}</span>`;
+const eur1 = v => v == null || isNaN(v) ? "—" : nf1.format(v) + " €";
+function renderMain() {
+  const [from, to] = range(), perName = PERIODS.find(p => p[0] === period)[1];
+  $("#hdr").textContent = "Données au " + frDay(lastDay);
+  const OLD = STORES.filter(s => HIST.includes(s.code)), NEW = STORES.filter(s => !HIST.includes(s.code));
+  const COLS = {
+    ca: ["CA", "CA N-1", "Δ vs N-1", "Objectif", "Δ vs objectif"],
+    tk: ["Tickets", "Tickets N-1", "Δ vs N-1"],
+    atv: ["ATV", "ATV N-1", "Δ vs N-1"]
+  }[view];
+  const cells = o => view === "ca"
+    ? `<td class="n"><b>${o.days ? eur(o.real) : "—"}</b></td><td class="n">${o.r25 == null ? "—" : eur(o.r25)}</td><td class="n">${dEur(o.r25 == null || !o.days ? null : o.real - o.r25)}</td><td class="n">${o.obj ? eur(o.obj) : "—"}</td><td class="n">${dEur(o.obj && o.days ? o.real - o.obj : null)}</td>`
+    : view === "tk"
+    ? `<td class="n"><b>${o.tk ? int(o.tk) : "—"}</b></td><td class="n">${o.t25 ? int(o.t25) : "—"}</td><td class="n">${dInt(o.t25 && o.tk ? o.tk - o.t25 : null)}</td>`
+    : `<td class="n"><b>${eur1(o.atv)}</b></td><td class="n">${eur1(o.atv25)}</td><td class="n">${dEur(o.atv != null && o.atv25 != null ? o.atv - o.atv25 : null, true)}</td>`;
+  const line = (label, o, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${label}</td>${cells(o)}</tr>`;
+  const head = `<thead><tr><th>Magasin</th>${COLS.map(c => `<th class="n">${c}</th>`).join("")}</tr></thead>`;
+  const block = (title, list, totalLabel) => `<tr class="sec"><td colspan="${COLS.length + 1}">${title}</td></tr>
+    ${list.map(s => line(dot(s), mainRow([s], from, to))).join("")}
+    ${line(totalLabel, mainRow(list, from, to), "total")}`;
+  const G = mainRow(STORES, from, to);
+  const title = { ca: "Chiffre d'affaires (HTVA)", tk: "Nombre de tickets", atv: "Ticket moyen (ATV)" }[view];
+  $("#app").innerHTML = `
+  <div class="stack">
+    <div class="filters">
+      ${viewSeg()}
+      <div class="seg" role="group" aria-label="Période">${PERIODS.map(p => `<button data-p="${p[0]}" aria-pressed="${p[0] === period}">${p[1]}</button>`).join("")}</div>
+    </div>
+    <div class="stack" style="gap:4px"><p class="eyebrow">${esc(perName)} · ${from === to ? frDay(to) : "du " + frDay(from) + " au " + frDay(to)}</p><h2>${title}</h2></div>
+    <div class="card"><div class="tbl big"><table>${head}<tbody>
+      ${block("4 magasins existants", OLD, "Total existants")}
+      ${block("2 nouveaux magasins", NEW, "Total nouveaux")}
+      ${line("Groupe (6 magasins)", G, "total grp")}
+    </tbody></table></div></div>
+    <p style="text-align:right;font-size:.85rem"><button class="link" id="logout">Se déconnecter</button></p>
+  </div>`;
+  bindCommon();
+}
 function render() {
+  if (view === "ca" || view === "tk" || view === "atv") return renderMain();
   if (view === "hist") return renderHist();
   if (view === "ana") return renderAna();
   if (view === "rent") return renderRent();
@@ -779,13 +833,13 @@ function renderRent() {
         <tbody>${rows.map(o => `<tr data-store="${o.s.code}" class="${scope === o.s.code ? "sel" : ""}"><td>${dot(o.s)}${P.stores[o.s.code] && P.stores[o.s.code].guess ? ' <span class="muted" title="Frais fixes à confirmer">(?)</span>' : ""}</td><td class="n"><b>${eur(o.real)}</b></td><td class="n">${eur(o.gm)}</td><td class="n">${money(-o.staff)}</td><td class="n">${money(-o.rent)}</td><td class="n">${money(-o.other)}</td><td class="n">${money(-o.mgmt)}</td><td class="n">${resPill(o.ebitda)}</td><td class="n">${pctS(o.ebP)}</td><td class="n">${resPill(o.res)}</td><td class="n">${eur(o.be)}</td></tr>`).join("")}
         <tr class="total"><td>Groupe</td><td class="n">${eur(T.real)}</td><td class="n">${eur(T.gm)}</td><td class="n">${money(-T.staff)}</td><td class="n">${money(-T.rent)}</td><td class="n">${money(-T.other)}</td><td class="n">${money(-T.mgmt)}</td><td class="n">${resPill(T.ebitda)}</td><td class="n">${pctS(T.ebP)}</td><td class="n">${resPill(T.res)}</td><td class="n">${eur(T.be)}</td></tr></tbody>
       </table></div>
-      <p class="muted" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé ; le personnel suit le CA.</p>
+      <p class="muted cmt" style="font-size:.85rem">Clique sur un magasin pour le détailler. Point mort : CA qu'il aurait fallu sur la période pour un résultat nul. Les frais fixes comptent par jour calendrier, magasin ouvert ou fermé ; le personnel suit le CA.</p>
     </div>
 
     <div class="charts2">
       <div class="card stack"><h3>Compte de résultat estimé* : ${esc(perName.toLowerCase())}</h3>${detail(A)}</div>
       <div class="card stack"><h3>Projection plancher de l'exercice (sept. 2026 → août 2027)*</h3>${detail(Y)}
-        <p class="muted" style="font-size:.85rem">Réalisé à date, puis chaque jour restant au réalisé N-1 du même jour${P.growthRest ? " " + signed(P.growthRest) : ""}. Brasschaat, sans vrai N-1, au rythme constaté depuis son ouverture. Frais fixes sur 12 mois.</p></div>
+        <p class="muted cmt" style="font-size:.85rem">Réalisé à date, puis chaque jour restant au réalisé N-1 du même jour${P.growthRest ? " " + signed(P.growthRest) : ""}. Brasschaat, sans vrai N-1, au rythme constaté depuis son ouverture. Frais fixes sur 12 mois.</p></div>
     </div>
 
     <div class="card stack">
@@ -801,7 +855,7 @@ function renderRent() {
       <div class="row" style="justify-content:space-between"><h3>EBITDA estimé cumulé depuis le 1er septembre*</h3>
         <div class="legend">${cumSeries.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("")}</div></div>
       <div class="chart" id="r1"></div>
-      <p class="muted" style="font-size:.85rem">Fin de semaine par fin de semaine. La courbe remonte dans les périodes fortes (Saint-Nicolas, Noël, Pâques) et redescend dans les creux : c'est le cumul qui dit si un magasin gagne de l'argent. ${cumPos.some(v => v < 0) ? "Sous zéro : le magasin n'a pas encore couvert ses frais depuis septembre." : ""}</p>
+      <p class="muted cmt" style="font-size:.85rem">Fin de semaine par fin de semaine. La courbe remonte dans les périodes fortes (Saint-Nicolas, Noël, Pâques) et redescend dans les creux : c'est le cumul qui dit si un magasin gagne de l'argent. ${cumPos.some(v => v < 0) ? "Sous zéro : le magasin n'a pas encore couvert ses frais depuis septembre." : ""}</p>
     </div>
 
     <details class="card stack">
@@ -819,7 +873,7 @@ function renderRent() {
         <tbody>${STORES.map(s => { const c = P.stores[s.code] || {}; return `<tr><td>${dot(s)}${c.guess ? ' <span class="muted">(à confirmer)</span>' : ""}</td><td class="n">${inp(s.code, "rent", c.rent)}</td><td class="n">${inp(s.code, "local", c.local)}</td><td class="n">${inp(s.code, "mgmt", c.mgmt)}</td><td class="n">${inp(s.code, "central", c.central)}</td><td class="n">${inp(s.code, "amort", c.amort)}</td><td class="n">${inp(s.code, "fin", c.fin)}</td></tr>`; }).join("")}</tbody>
       </table></div>
       <div class="row" style="gap:10px"><button id="rp-save" class="btn-primary">Recalculer</button><button id="rp-reset" class="link">Revenir aux valeurs par défaut</button></div>
-      <p class="muted" style="font-size:.85rem">Sources : comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026). Loyer = loyers et charges locatives (610) ; frais locaux = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ; compte 613 « rétribution de tiers et assurances » (environ 22 000 € par mois) = management de Nicolas et Christophe (2 × 10 000 € HTVA par mois, soit 240 000 € par an) + environ 2 000 € d'autres frais centraux, répartis à parts égales sur les 6 magasins. Personnel : 18 % du CA, objectif salarial de l'exercice. Brasschaat n'a pas encore de frais dans les comptes : loyer et amortissements provisoires. Vos modifications restent sur cet appareil.</p>
+      <p class="muted cmt" style="font-size:.85rem">Sources : comptes d'exploitation Distripra (exercice juil. 2025 → juin 2026, et juil.-sept. 2026). Loyer = loyers et charges locatives (610) ; frais locaux = énergie et entretien, administration, frais d'exploitation (611, 612, 614) ; compte 613 « rétribution de tiers et assurances » (environ 22 000 € par mois) = management de Nicolas et Christophe (2 × 10 000 € HTVA par mois, soit 240 000 € par an) + environ 2 000 € d'autres frais centraux, répartis à parts égales sur les 6 magasins. Personnel : 18 % du CA, objectif salarial de l'exercice. Brasschaat n'a pas encore de frais dans les comptes : loyer et amortissements provisoires. Vos modifications restent sur cet appareil.</p>
     </details>
 
     <p class="muted" style="font-size:.85rem">* Estimatif : calculé à partir du CA réel, d'un coût salarial de ${P.staffMode === "hours" ? nf0.format(P.hourCost) + " €/h" : nf0.format(P.staffPct) + " % du CA"} et de la structure de coûts des comptes d'exploitation. Ce n'est pas une situation comptable ; la marge réelle varie selon le mix produits, les promotions et les variations de stock. ${updated ? "Lu le " + esc(updated) + "." : ""} <a href="dashboard.html">Tableau de bord des audits</a> · <button class="link" id="logout">Se déconnecter</button></p>
